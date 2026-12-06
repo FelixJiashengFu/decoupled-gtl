@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="decoupled-gtl logo">
+  <title>dgtl — Decoupled GNN Transfer Learning</title>
+  <defs>
+    <linearGradient id="bg-tile" x1="0" y1="0" x2="0.25" y2="1">
+      <stop offset="0%" stop-color="#172c50"/>
+      <stop offset="55%" stop-color="#0f1d36"/>
+      <stop offset="100%" stop-color="#08101e"/>
+    </linearGradient>
+    <radialGradient id="glow-c" cx="0.72" cy="0.26" r="0.62">
+      <stop offset="0%" stop-color="#5cc8ff" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#5cc8ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-m" cx="0.25" cy="0.78" r="0.60">
+      <stop offset="0%" stop-color="#58e6c1" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#58e6c1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ext-grad" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#58e6c1"/>
+      <stop offset="55%" stop-color="#67b7ff"/>
+      <stop offset="100%" stop-color="#b49bff"/>
+    </linearGradient>
+    <linearGradient id="prism-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#58e6c1" stop-opacity="0.9"/>
+      <stop offset="50%" stop-color="#67b7ff" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#b49bff" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="url(#bg-tile)"/>
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="url(#glow-c)"/>
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="url(#glow-m)"/>
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="none" stroke="#67b7ff" stroke-opacity="0.24" stroke-width="6"/>
+
+  <!-- Periodic crystal lattice unit box & graph (Stage 1: Frozen GNNs) -->
+  <rect x="166" y="294" width="234" height="330" rx="18" fill="#13233d" fill-opacity="0.65" stroke="#67b7ff" stroke-opacity="0.28" stroke-width="4" stroke-dasharray="12 10"/>
+  <g stroke="#67b7ff" stroke-opacity="0.55" stroke-width="9" stroke-linecap="round">
+    <line x1="224" y1="362" x2="342" y2="394"/>
+    <line x1="224" y1="362" x2="210" y2="508"/>
+    <line x1="342" y1="394" x2="292" y2="494"/>
+    <line x1="210" y1="508" x2="292" y2="494"/>
+    <line x1="292" y1="494" x2="352" y2="564"/>
+    <line x1="210" y1="508" x2="352" y2="564"/>
+    <line x1="342" y1="394" x2="462" y2="416"/>
+    <line x1="292" y1="494" x2="462" y2="468"/>
+    <line x1="352" y1="564" x2="462" y2="520"/>
+  </g>
+  <circle cx="224" cy="362" r="24" fill="#0d1b31" stroke="#58e6c1" stroke-width="10"/>
+  <circle cx="342" cy="394" r="22" fill="#0d1b31" stroke="#67b7ff" stroke-width="10"/>
+  <circle cx="210" cy="508" r="20" fill="#0d1b31" stroke="#b49bff" stroke-width="10"/>
+  <circle cx="292" cy="494" r="25" fill="#0d1b31" stroke="#58e6c1" stroke-width="10"/>
+  <circle cx="352" cy="564" r="20" fill="#0d1b31" stroke="#67b7ff" stroke-width="10"/>
+
+  <!-- Decoupling Barrier / Frozen Feature Projection -->
+  <rect x="458" y="258" width="22" height="414" rx="11" fill="url(#prism-grad)"/>
+
+  <!-- Stage 2: Training Band & Smooth OOD Extrapolation -->
+  <rect x="530" y="458" width="320" height="206" rx="14" fill="#94a3b8" fill-opacity="0.14"/>
+  <line x1="528" y1="458" x2="854" y2="458" stroke="#dbeafe" stroke-opacity="0.45" stroke-width="5" stroke-dasharray="14 10"/>
+  <path d="M535.0 650.0 L540.2 643.2 L545.3 636.5 L550.5 629.8 L555.7 623.1 L560.8 616.5 L566.0 610.0 L571.2 603.6 L576.4 597.3 L581.5 591.1 L586.7 585.1 L591.9 579.2 L597.0 573.4 L602.2 567.9 L607.4 562.5 L612.5 557.2 L617.7 552.2 L622.9 547.3 L628.1 542.6 L633.2 538.1 L638.4 533.7 L643.6 529.6 L648.7 525.7 L653.9 521.9 L659.1 518.3 L664.2 514.9 L669.4 511.6 L674.6 508.5 L679.7 505.6 L684.9 502.8 L690.1 500.2 L695.3 497.7 L700.4 495.3 L705.6 493.1 L710.8 491.0 L715.9 489.1 L721.1 487.2 L726.3 485.5 L731.4 483.8 L736.6 482.3 L741.8 480.8 L746.9 479.5 L752.1 478.2 L757.3 477.0 L762.5 475.9 L767.6 474.8 L772.8 473.9 L778.0 472.9 L783.1 472.1 L788.3 471.3 L793.5 470.5 L798.6 469.8 L803.8 469.2 L809.0 468.5 L814.2 468.0 L819.3 467.4 L824.5 466.9 L829.7 466.5 L834.8 466.0 L840.0 465.6" fill="none" stroke="#ff7675" stroke-opacity="0.72" stroke-width="11" stroke-dasharray="16 14" stroke-linecap="round"/>
+  <path d="M535.0 650.0 L540.2 642.6 L545.3 635.2 L550.5 627.8 L555.7 620.5 L560.8 613.2 L566.0 605.9 L571.2 598.7 L576.4 591.5 L581.5 584.5 L586.7 577.5 L591.9 570.5 L597.0 563.7 L602.2 556.9 L607.4 550.3 L612.5 543.8 L617.7 537.4 L622.9 531.0 L628.1 524.8 L633.2 518.8 L638.4 512.8 L643.6 507.0 L648.7 501.3 L653.9 495.7 L659.1 490.2 L664.2 484.9 L669.4 479.6 L674.6 474.5 L679.7 469.5 L684.9 464.6 L690.1 459.8 L695.3 455.1 L700.4 450.5 L705.6 446.0 L710.8 441.5 L715.9 437.1 L721.1 432.8 L726.3 428.6 L731.4 424.3 L736.6 420.1 L741.8 416.0 L746.9 411.9 L752.1 407.7 L757.3 403.6 L762.5 399.5 L767.6 395.3 L772.8 391.2 L778.0 386.9 L783.1 382.7 L788.3 378.4 L793.5 374.0 L798.6 369.6 L803.8 365.1 L809.0 360.5 L814.2 355.8 L819.3 351.1 L824.5 346.2 L829.7 341.2 L834.8 336.1 L840.0 330.9" fill="none" stroke="#67b7ff" stroke-opacity="0.28" stroke-width="38" stroke-linecap="round"/>
+  <path d="M535.0 650.0 L540.2 642.6 L545.3 635.2 L550.5 627.8 L555.7 620.5 L560.8 613.2 L566.0 605.9 L571.2 598.7 L576.4 591.5 L581.5 584.5 L586.7 577.5 L591.9 570.5 L597.0 563.7 L602.2 556.9 L607.4 550.3 L612.5 543.8 L617.7 537.4 L622.9 531.0 L628.1 524.8 L633.2 518.8 L638.4 512.8 L643.6 507.0 L648.7 501.3 L653.9 495.7 L659.1 490.2 L664.2 484.9 L669.4 479.6 L674.6 474.5 L679.7 469.5 L684.9 464.6 L690.1 459.8 L695.3 455.1 L700.4 450.5 L705.6 446.0 L710.8 441.5 L715.9 437.1 L721.1 432.8 L726.3 428.6 L731.4 424.3 L736.6 420.1 L741.8 416.0 L746.9 411.9 L752.1 407.7 L757.3 403.6 L762.5 399.5 L767.6 395.3 L772.8 391.2 L778.0 386.9 L783.1 382.7 L788.3 378.4 L793.5 374.0 L798.6 369.6 L803.8 365.1 L809.0 360.5 L814.2 355.8 L819.3 351.1 L824.5 346.2 L829.7 341.2 L834.8 336.1 L840.0 330.9" fill="none" stroke="url(#ext-grad)" stroke-width="18" stroke-linecap="round"/>
+  <circle cx="840" cy="310" r="20" fill="#0d1b31" stroke="#b49bff" stroke-width="10"/>
+
+  <!-- Wordmark -->
+  <text x="512" y="838" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="74" font-weight="700" fill="#dbeafe" fill-opacity="0.88">DGTL</text>
+</svg>

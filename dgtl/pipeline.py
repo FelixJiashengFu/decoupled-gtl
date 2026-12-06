@@ -8,8 +8,9 @@ import numpy as np
 from scipy.stats import pearsonr, spearmanr
 from sklearn.preprocessing import MinMaxScaler
 
+from . import _backend
 from .data import Dataset
-from .regressors import LocalRidge
+from .regressors import LocalRidge, Ridge
 from .splits import Split
 
 
@@ -53,14 +54,29 @@ class Result:
         return d
 
 
-def _oof_rmse(sessions, masks, z, params, n_pool):
-    se = 0.0
-    for s, va in zip(sessions, masks):
-        se += float(((s.predict(params)["val"] - z[va]) ** 2).sum())
-    return np.sqrt(se / n_pool)
+def _cv_rmse(sessions, masks, z, params, cv_agg="pooled"):
+    if cv_agg == "pooled":
+        se, n_tot = 0.0, 0
+        for s, va in zip(sessions, masks):
+            err = s.predict(params)["val"] - z[va]
+            se += float(np.dot(err, err))
+            n_tot += int(va.sum())
+        return float(np.sqrt(se / max(n_tot, 1)))
+    if cv_agg == "fold_weighted":
+        ws, n_tot = 0.0, 0
+        for s, va in zip(sessions, masks):
+            n_va = int(va.sum())
+            if n_va > 0:
+                err = s.predict(params)["val"] - z[va]
+                ws += n_va * float(np.sqrt(np.mean(err * err)))
+                n_tot += n_va
+        return ws / max(n_tot, 1)
+    raise ValueError(f"cv_agg must be 'pooled' or 'fold_weighted', got {cv_agg!r}")
 
 
-def run(ds: Dataset, split: Split, reg, *, gnns=None, verbose=False) -> Result:
+def run(ds: Dataset, split: Split, reg, *, gnns=None, cv_agg="pooled", verbose=False) -> Result:
+    if cv_agg not in ("pooled", "fold_weighted"):
+        raise ValueError(f"cv_agg must be 'pooled' or 'fold_weighted', got {cv_agg!r}")
     t0 = time.time()
     X = ds.X
     if gnns is not None:                                   # feature-block ablation
@@ -86,18 +102,31 @@ def run(ds: Dataset, split: Split, reg, *, gnns=None, verbose=False) -> Result:
 
     if isinstance(reg, LocalRidge):                        # two-stage search: n at fixed alpha, then alpha
         def score(p):
-            se, n = 0.0, 0
+            se, ws, n = 0.0, 0.0, 0
             for s, (va, sub) in zip(sessions, masks):
                 key, idx = ("tune", sub) if sub is not None else ("val", np.where(va)[0])
                 pr = s.predict(p, keys=[key])[key]
-                se += float(((pr - z[idx]) ** 2).sum()); n += len(idx)
-            return np.sqrt(se / n)
+                err = pr - z[idx]
+                nk = len(idx)
+                n += nk
+                if cv_agg == "fold_weighted":
+                    ws += nk * float(np.sqrt(np.mean(err * err)))
+                else:
+                    se += float(np.dot(err, err))
+            return (ws / max(n, 1)) if cv_agg == "fold_weighted" else float(np.sqrt(se / max(n, 1)))
         best_n = min(reg.neighbors, key=lambda n: score({"n_neighbors": n, "alpha": reg.alpha0}))
         best = min(({"n_neighbors": best_n, "alpha": a} for a in reg.alphas), key=score)
+    elif isinstance(reg, Ridge) and not verbose:
+        alphas = np.array([p["alpha"] for p in reg.grid], dtype=np.float64)
+        scores = _backend.ridge_path_cv_rmse(
+            sessions, [m[0] for m in masks], z, alphas, fold_weighted=(cv_agg == "fold_weighted")
+        )
+        best = reg.grid[int(np.argmin(scores))]
     else:
-        n_pool, best, best_s = int(pool.sum()), None, np.inf
+        best, best_s = None, np.inf
+        val_masks = [m[0] for m in masks]
         for p in reg.grid:
-            s = _oof_rmse(sessions, [m[0] for m in masks], z, p, n_pool)
+            s = _cv_rmse(sessions, val_masks, z, p, cv_agg=cv_agg)
             if verbose:
                 print(f"  {p} -> oof rmse(z) {s:.4f}", flush=True)
             if s < best_s:
@@ -105,11 +134,18 @@ def run(ds: Dataset, split: Split, reg, *, gnns=None, verbose=False) -> Result:
 
     oof = np.full(len(z), np.nan)
     test_preds = []
+    use_refit_pool = isinstance(reg, LocalRidge) and getattr(reg, "refit_pool", False)
     for s, (va, _) in zip(sessions, masks):
-        out = s.predict(best)
+        out = s.predict(best, keys=["val"]) if use_refit_pool else s.predict(best)
         oof[va] = out["val"]
-        test_preds.append(out["test"])
-    pt = np.mean(test_preds, 0) * sd + mu                  # ensemble of the fold models
+        if not use_refit_pool:
+            test_preds.append(out["test"])
+    if use_refit_pool:
+        # Paper Sec. IV D: refit LocalRidge using all non-test pool rows as the test reference set.
+        pool_sess = reg.session(X[pool], z[pool], {"test": X[test]})
+        pt = pool_sess.predict(best, keys=["test"])["test"] * sd + mu
+    else:
+        pt = np.mean(test_preds, 0) * sd + mu              # ensemble of the fold models
     po, yt, yo = oof[pool] * sd + mu, ds.y[test], ds.y[pool]
     lo, hi = float(yo.min()), float(yo.max())
     outside = (yt < lo) | (yt > hi)

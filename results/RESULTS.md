@@ -25,11 +25,11 @@ Grey band: the range of target values seen in training. Points outside it are pr
 | 3 GNNs + ridge | 0.269 | 0.126 | 0.818 | 0.130 | 0.895 | – |
 | Matminer + SVR | 0.702 | 0.240 | 2.262 | 0.297 | 0.284 | 0.702 / 0.240 / 2.262 |
 | Matminer + ridge | 0.928 | 0.368 | 2.928 | 0.425 | -0.252 | – |
-| End-to-end CGCNN (paper, not re-run) | 0.876 | – | – | – | – | – |
-| ALIGNN (paper, not re-run) | 0.747 | – | – | – | – | – |
-| XGBoost (paper, not re-run) | 0.537 | – | – | – | – | – |
-| Random forest (paper, not re-run) | 0.879 | – | – | – | – | – |
-| Linear forest (paper, not re-run) | 0.606 | – | – | – | – | – |
+| End-to-end CGCNN (paper, not re-run) | 0.876 | 0.332 | 2.778 | 0.356 | -0.112 | – |
+| ALIGNN (paper, not re-run) | 0.747 | – | – | 0.297 | 0.194 | – |
+| XGBoost (paper, not re-run) | 0.537 | – | – | 0.239 | 0.582 | – |
+| Random forest (paper, not re-run) | 0.879 | – | – | 0.382 | -0.119 | – |
+| Linear forest (paper, not re-run) | 0.606 | – | – | 0.327 | 0.469 | – |
 
 ![AoI parity plots](figures/aoi_parity.png)
 
@@ -137,13 +137,13 @@ Correlation between a label-free diagnostic score and the absolute test error. S
 | `aoi/eform/nelements/svr/all` | train on <= 2 element types | 3684 / 4116 | 0.186 | 0.242 | 0.80 | 0.963 | – |
 | `aoi/eform/target[<0.5]/svr/all` | y < -inf or y > 0.5 is test | 6842 / 958 | 0.987 | 0.987 | 0.46 | -0.048 | – |
 | `aoi/eform/target[<1.0]/svr/all` | y < -inf or y > 1 is test | 7066 / 734 | 0.749 | 0.749 | 0.55 | 0.262 | – |
-| `lic/efermi/group/ridge/all` | 1/5 of groups held out | 7188 / 1816 | 0.467 | – | – | 0.966 | – |
+| `lic/efermi/group/ridge/all` | 1/5 of groups held out | 7188 / 1816 | 0.467 | – | – | 0.966 | 0.575 |
 | `lic/efermi/group/svr/all` | 1/5 of groups held out | 7188 / 1816 | 0.345 | – | – | 0.981 | 0.502 |
-| `lic/efermi/random/ridge/all` | random 1/5 test | 7204 / 1800 | 0.436 | – | – | 0.971 | – |
+| `lic/efermi/random/ridge/all` | random 1/5 test | 7204 / 1800 | 0.436 | – | – | 0.971 | 0.436 |
 | `lic/efermi/random/svr/all` | random 1/5 test | 7204 / 1800 | 0.375 | – | – | 0.978 | 0.352 |
-| `lic/efermi/target/ridge/all` | y < 2.50476 or y > 11.0558 is test | 8102 / 902 | 1.457 | 1.457 | 0.86 | 0.927 | – |
+| `lic/efermi/target/ridge/all` | y < 2.50476 or y > 11.0558 is test | 8102 / 902 | 1.457 | 1.457 | 0.86 | 0.927 | 1.229 |
 | `lic/efermi/target/svr/all` | y < 2.50476 or y > 11.0558 is test | 8102 / 902 | 1.558 | 1.558 | 0.85 | 0.916 | 1.269 |
-| `lic/efermi/target_group/ridge/all` | groups with any y < 0.906504 or y > 12.6791 held out | 7324 / 1680 | 1.405 | 2.852 | 0.68 | 0.867 | – |
+| `lic/efermi/target_group/ridge/all` | groups with any y < 0.906504 or y > 12.6791 held out | 7324 / 1680 | 1.405 | 2.852 | 0.68 | 0.867 | 1.258 |
 | `lic/efermi/target_group/svr/all` | groups with any y < 0.906504 or y > 12.6791 held out | 7324 / 1680 | 1.531 | 3.177 | 0.62 | 0.843 | 1.200 |
 | `lic/eform/target[-1.4,-0.1]/svr/all` | y < -1.4 or y > -0.1 is test | 5594 / 3430 | 0.258 | 0.258 | 0.80 | 0.945 | – |
 | `lic/eform/target[-2.0,0.3]/svr/all` | y < -2 or y > 0.3 is test | 8009 / 1015 | 0.172 | 0.172 | 0.92 | 0.986 | – |

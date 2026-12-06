@@ -4,9 +4,11 @@ import pytest
 from sklearn.linear_model import LinearRegression, Ridge as SkRidge
 from sklearn.svm import SVR
 
+from dgtl.cli import main as cli_main
 from dgtl.data import Dataset, count_atoms
+from dgtl.experiments import _run_stem
 from dgtl.pipeline import metrics, run
-from dgtl.regressors import KernelSVR, LocalRidge, Ridge
+from dgtl.regressors import KernelSVR, LocalRidge, MLPSoftplus, Ridge
 from dgtl.splits import make_split
 
 
@@ -79,3 +81,26 @@ def test_pipeline_recovers_linear_trend_outside_training_range():
     sub = run(ds, sp, Ridge(alpha_max=1.0, alpha_step=0.25), gnns=["a"])   # feature-block ablation runs
     assert sub.features == ["a"] and sub.test["rmse"] > res.test["rmse"]
     assert metrics([1, 2, 3], [1, 2, 3])["rmse"] == 0
+
+
+def test_jensen_fold_weighted_cv_and_local_ridge_refit_pool():
+    ds = toy(n=200, d=8, seed=7)
+    sp = make_split(ds, "target", lower=np.quantile(ds.y, 0.15), upper=np.quantile(ds.y, 0.85))
+    res_pool = run(ds, sp, Ridge(alpha_max=2.0, alpha_step=0.5), cv_agg="pooled")
+    res_fw = run(ds, sp, Ridge(alpha_max=2.0, alpha_step=0.5), cv_agg="fold_weighted")
+    assert res_pool.test["r2"] > 0.95 and res_fw.test["r2"] > 0.95
+
+    res_lr_cv = run(ds, sp, LocalRidge(neighbors=[10, 20], alphas=[0.05, 0.2], refit_pool=False))
+    res_lr_full = run(ds, sp, LocalRidge(neighbors=[10, 20], alphas=[0.05, 0.2], refit_pool=True))
+    assert res_lr_cv.test["r2"] > 0.80 and res_lr_full.test["r2"] > 0.80
+
+
+def test_mlp_softplus_and_windows_safe_stems(capsys):
+    ds = toy(n=600, d=10, seed=9)
+    sp = make_split(ds, "random")
+    res = run(ds, sp, MLPSoftplus(seed=0, max_epochs=200))
+    assert res.regressor == "mlp_softplus" and res.test["r2"] > 0.90
+    assert _run_stem("aoi/eform/target[<0.5]/svr/all") == "aoi__eform__target[lt0.5]__svr__all"
+    cli_main(["info"])
+    out = capsys.readouterr().out
+    assert "mlp_softplus" in out

@@ -4,6 +4,8 @@ from __future__ import annotations
 import numpy as np
 import torch
 
+from .. import _backend
+
 
 def structure_to_graph(structure, cutoff: float = 6.0, max_neighbors: int = 50) -> dict:
     """pymatgen Structure -> edges within `cutoff` under periodic boundary conditions.
@@ -37,6 +39,16 @@ def triplets(g: dict):
     Returns idx_kj, idx_ji (edge ids) and the angle between the two edge vectors.
     """
     src, dst = g["edge_index"]
+    if _backend.has_rust():
+        kj, ji, ang = _backend.build_triplets(
+            src.cpu().numpy(), dst.cpu().numpy(), g["image"].cpu().numpy(),
+            g["vec"].cpu().numpy(), g["z"].numel(),
+        )
+        return (
+            torch.from_numpy(kj).to(device=src.device, dtype=torch.long),
+            torch.from_numpy(ji).to(device=src.device, dtype=torch.long),
+            torch.from_numpy(ang).to(device=g["vec"].device, dtype=g["vec"].dtype),
+        )
     n_edges = src.numel()
     order = torch.argsort(dst, stable=True)                  # edges grouped by their target atom
     counts = torch.bincount(dst, minlength=g["z"].numel())

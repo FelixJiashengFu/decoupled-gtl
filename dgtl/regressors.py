@@ -10,6 +10,8 @@ from __future__ import annotations
 import numpy as np
 from sklearn.svm import SVR
 
+from . import _backend
+
 
 def _sqdist(A: np.ndarray, B: np.ndarray) -> np.ndarray:
     d = (A * A).sum(1)[:, None] + (B * B).sum(1)[None, :] - 2.0 * (A @ B.T)
@@ -51,7 +53,7 @@ class RidgeSession:
 
     def diagnostic(self, p, Xq):
         """max_j |x_j w_j|: the largest single-feature contribution (paper Sec. IV E)."""
-        return np.abs(Xq * self.coef(p)[None, :]).max(1)
+        return _backend.ridge_max_contrib(Xq, self.coef(p))
 
 
 class Ridge:
@@ -69,16 +71,24 @@ class SVRSession:
     def __init__(self, Xtr, ytr, queries, kernel, degree, max_iter):
         self.ytr, self.kernel, self.max_iter = ytr, kernel, max_iter
         self.gamma = 1.0 / (Xtr.shape[1] * Xtr.var())          # sklearn / cuML gamma='scale'
+        self._max_sim = {}
         if kernel == "rbf":
-            f = lambda A: np.exp(-self.gamma * _sqdist(A, Xtr))
+            sq_t = np.einsum("ij,ij->i", Xtr, Xtr)
+            self.Ktt, _ = _backend.fused_rbf_from_gram(Xtr @ Xtr.T, sq_t, sq_t, self.gamma)
+            self.Kq = {}
+            for k, Xq in queries.items():
+                sq_q = np.einsum("ij,ij->i", Xq, Xq)
+                K, max_s = _backend.fused_rbf_from_gram(Xq @ Xtr.T, sq_q, sq_t, self.gamma)
+                self.Kq[k] = K
+                self._max_sim[k] = max_s
         elif kernel == "linear":
-            f = lambda A: A @ Xtr.T
+            self.Ktt = Xtr @ Xtr.T
+            self.Kq = {k: Xq @ Xtr.T for k, Xq in queries.items()}
         elif kernel == "poly":
-            f = lambda A: (self.gamma * (A @ Xtr.T)) ** degree
+            self.Ktt = (self.gamma * (Xtr @ Xtr.T)) ** degree
+            self.Kq = {k: (self.gamma * (Xq @ Xtr.T)) ** degree for k, Xq in queries.items()}
         else:
             raise ValueError(kernel)
-        self.Ktt = f(Xtr)
-        self.Kq = {k: f(Xq) for k, Xq in queries.items()}
 
     def predict(self, p):
         m = SVR(kernel="precomputed", C=p["C"], epsilon=p["epsilon"], cache_size=2000, max_iter=self.max_iter)
@@ -89,6 +99,8 @@ class SVRSession:
         """1 - max_i K(x, x_i): distance to the nearest training point in RBF kernel space."""
         if self.kernel != "rbf":
             raise ValueError("dissimilarity diagnostic is defined for the RBF kernel")
+        if key in self._max_sim:
+            return 1.0 - self._max_sim[key]
         return 1.0 - self.Kq[key].max(1)
 
 
@@ -123,31 +135,18 @@ class LocalRidgeSession:
         self.Gtt = Xtr @ Xtr.T
         self.Gq, self.order = {}, {}
         sq_t = np.einsum("ij,ij->i", Xtr, Xtr)
+        kk = min(n_max, len(ytr))
         for k, Xq in queries.items():
             G = Xq @ Xtr.T
-            d = (Xq * Xq).sum(1)[:, None] + sq_t[None, :] - 2 * G
+            sq_q = np.einsum("ij,ij->i", Xq, Xq)
             self.Gq[k] = G
-            kk = min(n_max, len(ytr))
-            part = np.argpartition(d, kk - 1, axis=1)[:, :kk]
-            self.order[k] = np.take_along_axis(part, np.argsort(np.take_along_axis(d, part, 1), 1), 1)
+            self.order[k] = _backend.topk_neighbors_from_gram(G, sq_q, sq_t, kk)
 
     def predict(self, p, keys=None):
         n, alpha = int(p["n_neighbors"]), p["alpha"]
         out = {}
         for k in (keys or self.Gq):
-            G = self.Gq[k]
-            pred = np.empty(len(G))
-            for i in range(len(G)):
-                nb = self.order[k][i, :n]
-                K = self.Gtt[np.ix_(nb, nb)]
-                kq = G[i, nb]
-                yb = self.ytr[nb]
-                rm = K.mean(0)
-                Kc = K - rm[None, :] - rm[:, None] + K.mean()         # centre on the neighbour mean
-                kc = kq - rm - kq.mean() + K.mean()
-                a = np.linalg.solve(Kc + max(alpha, 1e-10) * np.eye(len(nb)), yb - yb.mean())
-                pred[i] = kc @ a + yb.mean()
-            out[k] = pred
+            out[k] = _backend.local_ridge_predict(self.Gtt, self.Gq[k], self.ytr, self.order[k], n, alpha)
         return out
 
 
@@ -155,9 +154,9 @@ class LocalRidge:
     name = "local_ridge"
 
     def __init__(self, neighbors=range(10, 201, 10), alphas=np.arange(0.0, 1.0001, 0.05), alpha0=0.05,
-                 val_subsample=300, seed=0):
+                 val_subsample=300, seed=0, refit_pool=False):
         self.neighbors, self.alphas, self.alpha0 = list(neighbors), [float(a) for a in alphas], alpha0
-        self.val_subsample, self.seed = val_subsample, seed
+        self.val_subsample, self.seed, self.refit_pool = val_subsample, seed, refit_pool
         self.grid = None           # tuned in two stages by the pipeline (n first, then alpha)
 
     def session(self, Xtr, ytr, queries):
@@ -179,7 +178,7 @@ class MLPSession:
 
 class MLP:
     """Neural-network head on the frozen features (512-128-128, as in the paper's comparison;
-    ReLU here instead of softplus because scikit-learn has no softplus)."""
+    ReLU here via scikit-learn; use `mlp_softplus` for the paper's Softplus + AdamW variant)."""
     name = "mlp"
 
     def __init__(self, seed=0):
@@ -189,7 +188,124 @@ class MLP:
         return MLPSession(Xtr, ytr, queries, self.seed)
 
 
-def get_regressor(name: str, svr_grid="paper"):
+class MLPSoftplusSession:
+    """Paper Sec. IV A/C neural head: 512-128-128 with Softplus activations & AdamW."""
+
+    def __init__(self, Xtr, ytr, queries, seed, max_epochs=200, batch_size=32, lr=1e-4, weight_decay=1e-4):
+        self.Xtr, self.ytr, self.queries = np.asarray(Xtr, np.float64), np.asarray(ytr, np.float64), queries
+        self.seed, self.max_epochs, self.batch_size = seed, max_epochs, batch_size
+        self.lr, self.weight_decay = lr, weight_decay
+
+    @staticmethod
+    def _softplus(x):
+        return np.logaddexp(0.0, x)
+
+    @staticmethod
+    def _sigmoid(x):
+        return np.where(x >= 0.0, 1.0 / (1.0 + np.exp(-np.clip(x, 0.0, 500.0))),
+                        np.exp(np.clip(x, -500.0, 0.0)) / (1.0 + np.exp(np.clip(x, -500.0, 0.0))))
+
+    def _forward(self, X, params):
+        h = X
+        cache = []
+        for idx, (W, b) in enumerate(params):
+            z = h @ W + b
+            if idx < len(params) - 1:
+                a = self._softplus(z)
+                cache.append((h, z))
+                h = a
+            else:
+                cache.append((h, z))
+                h = z
+        return h.ravel(), cache
+
+    def predict(self, p):
+        rng = np.random.default_rng(self.seed)
+        n, d = self.Xtr.shape
+        perm = rng.permutation(n)
+        n_val = max(1, int(round(0.25 * n))) if n >= 4 else 0
+        if n_val > 0:
+            Xva, yva = self.Xtr[perm[:n_val]], self.ytr[perm[:n_val]]
+            Xtr, ytr = self.Xtr[perm[n_val:]], self.ytr[perm[n_val:]]
+        else:
+            Xtr, ytr, Xva, yva = self.Xtr, self.ytr, self.Xtr, self.ytr
+
+        dims = (d, 512, 128, 128, 1)
+        params = [
+            [rng.normal(0.0, np.sqrt(2.0 / dims[i]), size=(dims[i], dims[i + 1])),
+             np.zeros(dims[i + 1], dtype=np.float64)]
+            for i in range(len(dims) - 1)
+        ]
+        m_buf = [[np.zeros_like(W), np.zeros_like(b)] for W, b in params]
+        v_buf = [[np.zeros_like(W), np.zeros_like(b)] for W, b in params]
+        lr = self.lr
+        beta1, beta2, eps = 0.9, 0.999, 1e-8
+        step = 0
+        best_rmse = np.inf
+        best_params = [[W.copy(), b.copy()] for W, b in params]
+        stale = 0
+
+        for _epoch in range(self.max_epochs):
+            order = rng.permutation(len(Xtr))
+            for start in range(0, len(Xtr), self.batch_size):
+                idx = order[start:start + self.batch_size]
+                xb, yb = Xtr[idx], ytr[idx]
+                pred, cache = self._forward(xb, params)
+                grad_out = (2.0 / len(xb)) * (pred - yb)[:, None]
+                grads = [None] * len(params)
+                g = grad_out
+                for layer in range(len(params) - 1, -1, -1):
+                    h_in, z_pre = cache[layer]
+                    if layer < len(params) - 1:
+                        g = g * self._sigmoid(z_pre)
+                    dW = h_in.T @ g
+                    db = g.sum(0)
+                    grads[layer] = (dW, db)
+                    if layer > 0:
+                        g = g @ params[layer][0].T
+
+                step += 1
+                bc1 = 1.0 - beta1 ** step
+                bc2 = 1.0 - beta2 ** step
+                for layer in range(len(params)):
+                    W, b = params[layer]
+                    dW, db = grads[layer]
+                    W *= (1.0 - lr * self.weight_decay)
+                    for i_p, (arr, grad) in enumerate(((W, dW), (b, db))):
+                        m_buf[layer][i_p] = beta1 * m_buf[layer][i_p] + (1.0 - beta1) * grad
+                        v_buf[layer][i_p] = beta2 * v_buf[layer][i_p] + (1.0 - beta2) * (grad * grad)
+                        m_hat = m_buf[layer][i_p] / bc1
+                        v_hat = v_buf[layer][i_p] / bc2
+                        arr -= lr * m_hat / (np.sqrt(v_hat) + eps)
+
+            va_pred, _ = self._forward(Xva, params)
+            va_rmse = float(np.sqrt(np.mean((va_pred - yva) ** 2)))
+            if va_rmse < best_rmse:
+                best_rmse = va_rmse
+                best_params = [[W.copy(), b.copy()] for W, b in params]
+                stale = 0
+            else:
+                stale += 1
+                if stale % 2 == 0:
+                    lr *= 0.5
+                if stale >= 5:
+                    break
+
+        return {k: self._forward(np.asarray(Xq, np.float64), best_params)[0] for k, Xq in self.queries.items()}
+
+
+class MLPSoftplus:
+    """Exact Paper Sec. IV A/C neural head (512-128-128, Softplus, AdamW, 3:1 early stop)."""
+    name = "mlp_softplus"
+
+    def __init__(self, seed=0, max_epochs=200):
+        self.seed, self.max_epochs, self.grid = seed, max_epochs, [{}]
+
+    def session(self, Xtr, ytr, queries):
+        return MLPSoftplusSession(Xtr, ytr, queries, self.seed, max_epochs=self.max_epochs)
+
+
+def get_regressor(name: str, svr_grid="paper", *, local_ridge_refit_pool=False):
     if name == "ridge":
         return Ridge()
     if name == "svr":
@@ -197,10 +313,12 @@ def get_regressor(name: str, svr_grid="paper"):
     if name in ("svr_linear", "svr_poly"):       # capped: unbounded kernels can stall libsvm at large C
         return KernelSVR(name.split("_")[1], svr_grid, max_iter=500_000)
     if name == "local_ridge":
-        return LocalRidge()
+        return LocalRidge(refit_pool=local_ridge_refit_pool)
     if name == "mlp":
         return MLP()
+    if name == "mlp_softplus":
+        return MLPSoftplus()
     raise ValueError(f"unknown regressor {name!r}")
 
 
-REGRESSORS = ("ridge", "svr", "svr_linear", "svr_poly", "local_ridge", "mlp")
+REGRESSORS = ("ridge", "svr", "svr_linear", "svr_poly", "local_ridge", "mlp", "mlp_softplus")

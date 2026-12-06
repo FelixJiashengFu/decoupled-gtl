@@ -1,11 +1,14 @@
-This is an independent re-implementation of the method described in
+This is an independent clean-room re-implementation of the method described in
 
   T. Sugiura and T. Mizoguchi, "Achieving Robust Extrapolation in Materials Property
-  Prediction via Decoupled Transfer Learning", PRX Intelligence 1, 023019 (2026),
-  https://doi.org/10.1103/pbrg-x848  (CC BY 4.0)
+  Prediction via Decoupled Transfer Learning", PRX Intelligence 1, Issue 2, 023019 (2026),
+  published 24 November 2026, https://doi.org/10.1103/pbrg-x848 (Open Access, CC BY 4.0),
+  together with Supplemental Material rev4 (Manuscript_Supplementary_TSugiura-Final_rev4.pdf)
+  and preprint arXiv:2602.18054v1.
 
-The code here was written from the paper's description. No source file is copied from
-the authors' repository (https://github.com/nmdl-mizo/decoupled-gnn-transfer-learning).
+The Python (`dgtl`) and Rust (`dgtl-core`, `dgtl-py`) source code here was written from the
+paper's mathematical and algorithmic descriptions. No source file is copied from the authors'
+official repository (https://github.com/nmdl-mizo/decoupled-gnn-transfer-learning).
 
 Data (downloaded by scripts/fetch_data.sh, not redistributed here)
   - Layered intercalation compounds: Kawaguchi et al., Sci. Data 11, 1244 (2024), CC BY 4.0.
