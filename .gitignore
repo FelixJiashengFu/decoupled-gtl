@@ -1,6 +1,13 @@
 __pycache__/
+*.py[cod]
+*.pyd
+*.so
 *.egg-info/
 .pytest_cache/
-/data
+.venv/
+target/
+scripts/node_modules/
+/data/
 /work/
 /checkpoints/
+verify.log

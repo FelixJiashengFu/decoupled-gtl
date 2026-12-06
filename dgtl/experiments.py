@@ -21,7 +21,7 @@ LIC_SPLITS = {
     "target_group": {"lower": -2.6, "upper": 0.4},
 }
 
-# Reference numbers printed in the paper, for the side-by-side check (test RMSE unless noted).
+# Reference numbers printed in PRX Intelligence 1, 023019 (2026) & Supplemental rev4.
 PAPER = {
     "lic/eform/random/svr/all": {"mae": 0.035, "rmse": 0.055, "r2": 0.995},
     "lic/eform/group/svr/all": {"mae": 0.076, "rmse": 0.099, "r2": 0.969},
@@ -31,20 +31,38 @@ PAPER = {
                                    "rmse_outside": 0.881},
     "aoi/eform/temporal/svr/matminer": {"mae": 0.297, "rmse": 0.702, "r2": 0.284, "rmse_inside": 0.240,
                                         "rmse_outside": 2.262},
-    "lic/efermi/random/svr/all": {"rmse": 0.352},
-    "lic/efermi/group/svr/all": {"rmse": 0.502},
-    "lic/efermi/target/svr/all": {"rmse": 1.269},
-    "lic/efermi/target_group/svr/all": {"rmse": 1.200},
+    "lic/efermi/random/svr/all": {"mae": 0.188, "rmse": 0.352, "r2": 0.981},
+    "lic/efermi/group/svr/all": {"mae": 0.327, "rmse": 0.502, "r2": 0.967},
+    "lic/efermi/target/svr/all": {"mae": 0.641, "rmse": 1.269, "r2": 0.923},
+    "lic/efermi/target_group/svr/all": {"mae": 0.612, "rmse": 1.200, "r2": 0.885},
+    "lic/efermi/random/ridge/all": {"rmse": 0.436},
+    "lic/efermi/group/ridge/all": {"rmse": 0.575},
+    "lic/efermi/target/ridge/all": {"rmse": 1.229},
+    "lic/efermi/target_group/ridge/all": {"rmse": 1.258},
 }
-# End-to-end baselines reported in the paper (not re-run here: they need GPU fine-tuning).
+# End-to-end and classical baselines reported in Table I, Table II, and Supplemental Table S1 (not re-run here).
 PAPER_BASELINES = {
-    "lic/eform/random": {"End-to-end CGCNN": 0.063},
-    "lic/eform/group": {"End-to-end CGCNN": 0.120},
-    "lic/eform/target": {"End-to-end CGCNN": 0.378},
-    "lic/eform/target_group": {"End-to-end CGCNN": 0.308},
-    "aoi/eform/temporal": {"End-to-end CGCNN": 0.876, "ALIGNN": 0.747, "XGBoost": 0.537, "Random forest": 0.879,
-                           "Linear forest": 0.606},
+    "lic/eform/random": {"End-to-end CGCNN": {"mae": 0.045, "rmse": 0.063, "r2": 0.993}},
+    "lic/eform/group": {"End-to-end CGCNN": {"mae": 0.093, "rmse": 0.120, "r2": 0.955}},
+    "lic/eform/target": {"End-to-end CGCNN": {"mae": 0.281, "rmse": 0.378, "r2": 0.914}},
+    "lic/eform/target_group": {"End-to-end CGCNN": {"mae": 0.237, "rmse": 0.308, "r2": 0.918}},
+    "lic/efermi/random": {"End-to-end CGCNN": {"mae": 0.224, "rmse": 0.381, "r2": 0.978}},
+    "lic/efermi/group": {"End-to-end CGCNN": {"mae": 0.455, "rmse": 0.613, "r2": 0.950}},
+    "lic/efermi/target": {"End-to-end CGCNN": {"mae": 1.043, "rmse": 1.517, "r2": 0.890}},
+    "lic/efermi/target_group": {"End-to-end CGCNN": {"mae": 0.755, "rmse": 1.330, "r2": 0.859}},
+    "aoi/eform/temporal": {
+        "End-to-end CGCNN": {"mae": 0.356, "rmse": 0.876, "r2": -0.112, "rmse_inside": 0.332, "rmse_outside": 2.778},
+        "ALIGNN": {"mae": 0.297, "rmse": 0.747, "r2": 0.194},
+        "XGBoost": {"mae": 0.239, "rmse": 0.537, "r2": 0.582},
+        "Random forest": {"mae": 0.382, "rmse": 0.879, "r2": -0.119},
+        "Linear forest": {"mae": 0.327, "rmse": 0.606, "r2": 0.469},
+    },
 }
+
+
+def _run_stem(key: str) -> str:
+    """Windows-safe filename stem for an experiment key (replaces `<`/`>` with `lt`/`gt`)."""
+    return key.replace("/", "__").replace("<", "lt").replace(">", "gt")
 
 
 def _cfg(dataset, split, reg, gnns=ALL_GNNS, target="eform", features="gnn", tag=None, **split_kw):
@@ -101,7 +119,7 @@ def suite(name: str = "main") -> list[dict]:
 
 
 def run_config(cfg: dict, data_dir: str, out_dir: str, svr_grid="paper", force=False) -> dict:
-    out = Path(out_dir) / (cfg["key"].replace("/", "__") + ".json")
+    out = Path(out_dir) / (_run_stem(cfg["key"]) + ".json")
     if out.exists() and not force:
         return json.loads(out.read_text())
     kw = {"gnns": ALL_GNNS} if cfg["features"] == "gnn" else {"features": "matminer"}

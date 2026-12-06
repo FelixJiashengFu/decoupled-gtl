@@ -1,9 +1,11 @@
-"""Command line: `python -m dgtl run|suite|report`."""
+"""Command line: `python -m dgtl run|suite|report|info`."""
 from __future__ import annotations
 
 import argparse
 import json
 
+from . import __version__
+from ._backend import backend_name
 from .data import ALL_GNNS, load_custom, load_dataset
 from .regressors import REGRESSORS, get_regressor
 from .splits import SPLITS, make_split
@@ -27,6 +29,10 @@ def main(argv=None):
     r.add_argument("--csv", help="custom dataset: CSV path"); r.add_argument("--embeddings", nargs="+")
     r.add_argument("--group", help="custom dataset: group column")
     r.add_argument("--plot", help="write a parity plot to this PNG")
+    r.add_argument("--cv-agg", default="pooled", choices=["pooled", "fold_weighted"],
+                   help="CV RMSE aggregation: pooled (dgtl default) or fold_weighted (upstream dtl)")
+    r.add_argument("--local-ridge-refit-pool", action="store_true",
+                   help="refit LocalRidge on the full non-test pool for test prediction (Paper Sec. IV D)")
     r.add_argument("-v", "--verbose", action="store_true")
 
     s = sub.add_parser("suite", help="run a whole named suite (resumable)")
@@ -37,6 +43,8 @@ def main(argv=None):
 
     p = sub.add_parser("report", help="build results/RESULTS.md and figures from finished runs")
     p.add_argument("--runs", default="results/runs"); p.add_argument("--out", default="results")
+
+    sub.add_parser("info", help="show package version, active compute backend, and options")
 
     a = ap.parse_args(argv)
     if a.cmd == "run":
@@ -50,7 +58,8 @@ def main(argv=None):
             ds = load_dataset("aoi", a.data_dir, features=a.features)
             gnns = gnns if a.features == "gnn" else None
         sp = make_split(ds, a.split, seed=a.seed, lower=a.lower, upper=a.upper)
-        res = run(ds, sp, get_regressor(a.regressor, a.svr_grid), gnns=gnns, verbose=a.verbose)
+        reg = get_regressor(a.regressor, a.svr_grid, local_ridge_refit_pool=a.local_ridge_refit_pool)
+        res = run(ds, sp, reg, gnns=gnns, cv_agg=a.cv_agg, verbose=a.verbose)
         print(json.dumps(res.summary(), indent=1))
         if a.plot:
             from .report import parity
@@ -59,9 +68,16 @@ def main(argv=None):
     elif a.cmd == "suite":
         from .experiments import run_suite
         run_suite(a.name, a.data_dir, a.out_dir, a.jobs, a.svr_grid, a.force, a.only)
-    else:
+    elif a.cmd == "report":
         from .report import build
         build(a.runs, a.out)
+    else:
+        print(json.dumps({
+            "version": __version__,
+            "backend": backend_name(),
+            "regressors": list(REGRESSORS),
+            "splits": list(SPLITS),
+        }, indent=2))
 
 
 if __name__ == "__main__":

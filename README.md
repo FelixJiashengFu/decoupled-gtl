@@ -1,117 +1,251 @@
-# dgtl：解耦式 GNN 迁移学习（外推型材料性质预测）
+<div align="center">
 
-把预训练 GNN 冻结起来只当特征提取器，再接一个简单回归器（Ridge 或 SVR），用来预测训练分布之外的材料性质。这是对下面这篇论文方法的独立重写：
+<img src="docs/assets/logo.svg" width="96" alt="decoupled-gtl logo">
 
-> T. Sugiura, T. Mizoguchi, *Achieving Robust Extrapolation in Materials Property Prediction via Decoupled Transfer Learning*, PRX Intelligence **1**, 023019 (2026). [doi:10.1103/pbrg-x848](https://doi.org/10.1103/pbrg-x848)
+<h1>decoupled-gtl (dgtl)</h1>
 
-代码按论文描述从头写成，没有复制作者仓库的源文件。数据与预训练嵌入来自作者公开的发布（CC BY 4.0），用脚本下载，不随本仓库分发。
+<p><b>Decoupled GNN Transfer Learning for Extrapolative Materials Property Prediction</b><br>
+Frozen OC20 S2EF Embeddings · 6 Leakage-Free Splits · 79 Reproduced Runs · 24 Verified Math Checks · Optional Rust (PyO3 + Rayon) Core</p>
 
-## 系统做什么
+<p>
+  <a href="https://doi.org/10.1103/pbrg-x848"><img alt="PRX Intelligence 1, 023019" src="https://img.shields.io/badge/PRX%20Intelligence-1%2C%20023019%20(2026)-0f766e?style=flat-square"></a>
+  <a href="https://arxiv.org/abs/2602.18054"><img alt="arXiv 2602.18054" src="https://img.shields.io/badge/arXiv-2602.18054-b31b1b?style=flat-square"></a>
+  <img alt="Python 3.9+" src="https://img.shields.io/badge/Python-3.9%2B-2a47a8?style=flat-square">
+  <img alt="Rust 1.85+ PyO3" src="https://img.shields.io/badge/Rust-1.85%2B%20%C2%B7%20PyO3-1b5e91?style=flat-square">
+  <a href="https://github.com/FelixJiashengFu/decoupled-gtl/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/FelixJiashengFu/decoupled-gtl/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="scripts/verify_math.py"><img alt="Math verified 24 of 24 checks" src="https://img.shields.io/badge/math%20verified-24%20%2F%2024-0f7466?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-3c7a1e?style=flat-square"></a>
+</p>
 
-```
-晶体结构 ──► 三个冻结的 OC20 预训练 GNN ──► 拼接成 2304 维向量 ──► MinMax 归一化 ──► Ridge / SVR ──► 性质
-            CGCNN 512 · SchNet 1024 · DimeNet++ 768                     （只用非测试集统计量）
-```
+<p><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/architecture.html">Interactive Architecture</a></p>
 
-评测的重点在划分方式。先按部署场景划出测试集，剩下的再切验证折，调参永远看不到测试场景：
+<p>
+  <a href="#at-a-glance">Overview</a> ·
+  <a href="#research-update--paper-audit">Paper Update &amp; Audit</a> ·
+  <a href="#mathematical-framework--pipeline">Framework</a> ·
+  <a href="#reproduced-benchmarks--79-run-discoveries">Benchmarks</a> ·
+  <a href="#rust-pyo3--rayon-acceleration">Rust Core</a> ·
+  <a href="#installation--quickstart">Quickstart</a> ·
+  <a href="#known-limitations--citation">Citation</a>
+</p>
 
-| 划分 | 含义 | 命令行名 |
-|---|---|---|
-| 内插 | 随机划分，基线 | `random` |
-| 结构外推 | 整个宿主结构不进训练集 | `group` |
-| 性质外推 | 目标值超出训练范围的样本做测试 | `target` |
-| 耦合外推 | 含越界样本的宿主整组做测试 | `target_group` |
-| 时间外推 | 用 MP18 训练，预测 MP21 新增材料 | `temporal` |
-| 组成复杂度外推 | 用一元、二元训练，预测三元、四元 | `nelements` |
+<a href="docs/MATH_AND_PHYSICS.md"><img src="docs/assets/hero-showcase.svg" width="880" alt="decoupled-gtl Showcase: AoI MP18->MP21 temporal extrapolation (-68.3% OOD RMSE), LIC 4-scenario benchmarks vs End-to-end CGCNN, measured Rust (dgtl_core) speedups, and verified invariants"></a>
 
-## 复现结果
+<p><sub>Every scatter point, trend curve, speedup bar, and KPI above is computed directly from <a href="results/summary.json"><code>results/summary.json</code></a>, <a href="results/runs/"><code>results/runs/*.npz</code></a>, <a href="benchmarks/results.json"><code>benchmarks/results.json</code></a>, and <a href="scripts/verify_math.py"><code>scripts/verify_math.py</code></a>.</sub></p>
 
-完整表格和图见 [results/RESULTS.md](results/RESULTS.md)。主要数字（测试集 RMSE，eV/atom）：
+</div>
 
-**层状插层化合物（LIC，9024 个结构）**
+---
 
-| 场景 | 本仓库 SVR | 论文 SVR | 本仓库 Ridge | 论文端到端 CGCNN |
-|---|---|---|---|---|
-| 内插 | 0.055 | 0.055 | 0.081 | 0.063 |
-| 结构外推 | 0.112 | 0.099 | 0.153 | 0.120 |
-| 性质外推 | 0.198 | 0.205 | 0.190 | 0.378 |
-| 耦合外推 | 0.216 | 0.199 | 0.624 | 0.308 |
+## At a Glance
 
-**合金，时间划分（MP18 → MP21）**
+`decoupled-gtl` (`dgtl`) is an independent, clean-room re-implementation and scientific audit of:
 
-| 模型 | 全部 | 训练范围内 | 训练范围外 | 论文（全部 / 内 / 外） |
-|---|---|---|---|---|
-| 3 GNN + SVR | 0.296 | 0.151 | 0.881 | 0.296 / 0.151 / 0.881 |
-| 3 GNN + Ridge | 0.269 | 0.126 | 0.818 | 未报告 |
-| Matminer + SVR | 0.702 | 0.240 | 2.262 | 0.702 / 0.240 / 2.262 |
+> **T. Sugiura and T. Mizoguchi**, *Achieving Robust Extrapolation in Materials Property Prediction via Decoupled Transfer Learning*, **PRX Intelligence 1**, 023019 (published **24 November 2026**). [doi:10.1103/pbrg-x848](https://doi.org/10.1103/pbrg-x848) · [arXiv:2602.18054](https://arxiv.org/abs/2602.18054)
 
-![LIC 四种场景](results/figures/lic_parity_svr.png)
+No source code is copied from the authors' repository (`nmdl-mizo/decoupled-gnn-transfer-learning`); benchmark CSVs and released embeddings (CC BY 4.0) are downloaded via [`scripts/fetch_data.sh`](scripts/fetch_data.sh) rather than redistributed.
 
-合金数据集上的数字与论文逐位一致。LIC 的内插一致，另外三种场景相差 0.007 到 0.017 eV/atom，结论不变；差异最可能来自 SVR 求解器（论文用 GPU 上的 cuML，这里用 CPU 上的 libsvm）和分组折的具体分配。
+<table>
+  <tr>
+    <td align="center" width="25%"><h3>−68.3%</h3><sub>AoI Out-of-Range RMSE<br><code>0.881</code> vs <code>2.778 eV/at</code> (CGCNN)</sub></td>
+    <td align="center" width="25%"><h3>0.209 / 0.578</h3><sub><code>SchNet+DimeNet++</code> Discovery<br>Beats 3-GNN on AoI (CV &amp; Test)</sub></td>
+    <td align="center" width="25%"><h3>1,035× / 413×</h3><sub>Rust <code>LocalRidge</code> Speedup<br><code>13.5 s → 13 ms</code> · <code>232 s → 0.56 s</code></sub></td>
+    <td align="center" width="25%"><h3>24 / 24</h3><sub>Math, Physics &amp; Parity Checks<br>Rust vs NumPy <code>≤ 1.2×10⁻¹²</code></sub></td>
+  </tr>
+</table>
 
-### 论文之外，这套代码多回答的三个问题
+> **Deep-Dive Monographs, Bilingual Architecture & Interactive Explorer**
+> - **Full 9-Chapter Mathematical Monograph**: [`docs/MATH_AND_PHYSICS.md`](docs/MATH_AND_PHYSICS.md) ([简体中文版](docs/MATH_AND_PHYSICS.zh-CN.md)) — complete derivations of Ridge primal/dual spectral paths, RBF Taylor/far-field asymptotics, doubly-centered Local Ridge Cholesky SPD guarantees, CV Jensen inequality, and Sec. IV E diagnostics.
+> - **Architecture, Upstream Audit & Paper Errata (Bilingual)**: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — one-page paper summary, paper-to-code map, 79-run walkthrough, and source-level audit of `nmdl-mizo/decoupled-gnn-transfer-learning`.
+> - **Interactive Architecture Explorer & Full Results**: [`docs/architecture.html`](docs/architecture.html) · [`results/RESULTS.md`](results/RESULTS.md).
 
-1. **预测到底走出训练范围多远？** 报告里给每个实验加了“范围外斜率”：对真实值落在训练范围外的测试样本，预测值对真实值的回归斜率，1 表示趋势完整延续，0 表示预测趴平。合金上 SVR 的斜率是 0.66，Ridge 是 0.53，Matminer 特征只有 0.10。也就是说方法确实在外推，但对最不稳定的结构会系统性低估，这一点从论文图 4 能看出来，正文没有量化。
-2. **简单的 Ridge 够不够？** 合金时间划分上 Ridge 的三项 RMSE 都略好于 SVR，LIC 性质外推上也是（0.190 对 0.198）。Ridge 只在结构发生变化的场景明显变差（耦合外推 0.624）。RBF 核的局部性是在换宿主时起稳定作用，这与论文的解释一致。
-3. **能不能提前标出不可靠的预测？** 合金上“1 − 与训练集的最大 RBF 相似度”与绝对误差的 Pearson 相关为 0.82；LIC 结构外推上只有 0.24。这个诊断对性质外推有用，对换宿主的情形帮助有限。
+---
 
-### 79 组补充实验里最值得看的两条
+## Research Update & Paper Audit
 
-- **CGCNN 嵌入在合金上是拖后腿的。** 只用 SchNet + DimeNet++ 时，合金时间划分的 RMSE 从 0.296 降到 0.209，范围外从 0.881 降到 0.578。这不是事后挑测试集：验证折的 RMSE 也从 0.076 降到 0.059，按论文自己的选参规则就会选中它。LIC 耦合外推上则相反，三个一起最好（0.216 对 0.283），所以“三个全拼”并非处处最优。
-- **多项式核在合金上比 RBF 更敢外推。** 范围外斜率 1.44（RBF 是 0.66），范围外 RMSE 0.578；但在 LIC 耦合外推上退到 0.476。Ridge、线性核、多项式核在换宿主时全部失稳，只有 RBF 和局部模型稳得住。
+A full verification across APS *PRX Intelligence*, arXiv, Crossref, OpenAlex, and the authors' GitHub repository (checked **2026-12-06**) confirms:
 
-MLP 回归头在所有外推场景都不如 SVR，与论文补充材料的结论一致。完整表格见 RESULTS.md。
+- **Formal Journal & Expanded Supplemental Material (`rev4`)**: The work was formally published open-access (CC BY 4.0) in **PRX Intelligence 1, Issue 2, 023019 (24 November 2026)** alongside **`Manuscript_Supplementary_TSugiura-Final_rev4.pdf`** (expanded from 10 figures in `arXiv:2602.18054v1` to **24 supplementary figures S1–S24 + Table S1**).
+- **No Post-Publication Changes**: Neither `arXiv:2602.18054` (still `v1`) nor `nmdl-mizo/decoupled-gnn-transfer-learning` (single commit `b5a0ce6` on 2026-10-17, covering formation-energy scripts only) has received newer commits, errata, or follow-up releases since publication.
+- **Upgrades Added Here to Align 100% With Formal `rev4` & Upstream Code**:
+  - Added complete published **Table I**, **Table II** (including End-to-end CGCNN's `2.778 eV/atom` OOD RMSE), and **Supplemental Table S1 / Fig. S23** Fermi-energy baselines in [`dgtl/experiments.py`](dgtl/experiments.py) and [`results/RESULTS.md`](results/RESULTS.md).
+  - Implemented upstream fold-weighted CV aggregation (`--cv-agg fold_weighted`) alongside `dgtl`'s pooled OOF RMSE (Theorem 3.1: Jensen's inequality $`\mathcal{L}_{\mathrm{fold}} \le \mathcal{L}_{\mathrm{pooled}}`$), explaining part of the small LIC `group`/`target_group` CV shifts.
+  - Added `--local-ridge-refit-pool` matching Paper Sec. IV D (refitting `LocalRidge` on all non-test rows for test prediction) and pure-NumPy **`mlp_softplus`** matching the exact `(512, 128, 128)` Softplus + AdamW neural head.
+  - Fixed Windows NTFS `<` filename incompatibility (`target[<0.5]` → `target[lt0.5]` via bit-exact git renames + `_run_stem()` in `dgtl/experiments.py`).
 
-## 安装与使用
+<details>
+<summary><strong>Paper &amp; Supplemental <code>rev4</code> Errata Identified During Close Reading</strong></summary>
+
+| Location | Printed in Published Paper / `rev4` | Verified Correction |
+| :--- | :--- | :--- |
+| **Main Sec. IV D (p. 13)** | Cites Ref. `[33]` (own Supplemental Material) for similarity-based ridge regression | Should cite Ref. `[34]` (S. Lee *et al.*, *Mach. Learn. Sci. Technol.* **6**, 035052, 2025) |
+| **Main Table II (p. 7)** | Labels baselines as `"Previous study [21]"` (Gibson *et al.*, 2022) | AoI temporal baselines originate from Ref. `[23]` (K. Li *et al.*, *npj Comput. Mater.* **9**, 55, 2023) |
+| **Supp. Fig. S22 Caption** | States Fermi-energy property extrapolation RMSE = `1.270 eV` | Both Main Sec. III G and Supp. Table S1 report `1.269 eV` |
+| **Supp. Figs. S23–S24** | Internal cross-references retain pre-revision numbering (`Fig. 8`, `Fig. 6`, `Figs. 8-9`) | Correspond to `Fig. S22`, `Fig. S8`, and `Figs. S22–S23` in the 24-figure `rev4` supplement |
+
+</details>
+
+---
+
+## Mathematical Framework & Pipeline
+
+<div align="center">
+<img src="docs/assets/architecture-pipeline.svg" width="880" alt="Decoupled transfer learning and Rust acceleration pipeline">
+</div>
+
+End-to-end GNN fine-tuning couples structural feature extraction $`\phi_\theta(\mathcal{C})`$ with downstream label variance, collapsing predictions toward the training interval $`[y_{\min}, y_{\max}]`$ under extrapolation. Decoupled transfer learning separates the stages completely:
+
+1. **Frozen Structural Extraction (`2,304-D`)**: Three OC20 S2EF models extract $`SE(3)`$- and supercell-invariant atom-mean embeddings before their energy heads: $`\mathbf{x}(\mathcal{C}) = [\phi_{\mathrm{CGCNN}}(\mathcal{C}) \in \mathbb{R}^{512};\; \phi_{\mathrm{SchNet}}(\mathcal{C}) \in \mathbb{R}^{1024};\; \phi_{\mathrm{DimeNet++}}(\mathcal{C}) \in \mathbb{R}^{768}]`$.
+2. **Leakage-Free Splits & Pool-Only Scaling**: Test sets are isolated **first** according to six realistic deployment regimes (`random`, `group`, `target`, `target_group`, `temporal`, `nelements`), with `GroupKFold` enforced inside validation whenever hosts are grouped. Both `MinMaxScaler` and target standardization $`z = (y - \mu_{\mathrm{pool}})/\sigma_{\mathrm{pool}}`$ are fit strictly on non-test rows.
+3. **Second-Stage Regressors**:
+   - **Exact Ridge Path (`201` $`\alpha`$-values)**: One primal/dual eigendecomposition solves the entire grid analytically, $`\hat{\mathbf{w}}(\alpha) = \mathbf{V}\operatorname{diag}(\mathbb{1}_{s_m > \tau}/(s_m + \alpha))\mathbf{c}`$.
+   - **Kernel SVR (`rbf`, `linear`, `poly`)**: Precomputed Gram matrices with `gamma = 1 / (d * Var(X_tr))` provide smooth near-OOD Taylor extrapolation while bounding far-OOD host jumps toward bias $`b`$.
+   - **Local Ridge (`Lee et al. 2025`)**: Doubly centered sub-Gram $`\mathbf{K}_c = \mathbf{H}_n \mathbf{K} \mathbf{H}_n \succeq 0`$ solved via Rust Cholesky in $`O(n^3)`$ per query.
+4. **Sec. IV E Applicability Diagnostics**: Label-free uncertainty proxies $`s_{\mathrm{SVR}}(\mathbf{x}) = 1 - \max_i K_{\mathrm{RBF}}(\mathbf{x}, \mathbf{x}_i)`$ and $`s_{\mathrm{Ridge}}(\mathbf{x}) = \max_j \lvert \tilde{x}_j w_j \rvert`$.
+
+---
+
+## Reproduced Benchmarks & 79-Run Discoveries
+
+Full tables across all **79 runs** live in [`results/RESULTS.md`](results/RESULTS.md). Headline test-set metrics (RMSE and MAE in `eV/atom` for formation energy; `eV` for Fermi energy):
+
+### Layered Intercalation Compounds (LIC, 9,024 structures — Table I)
+
+| Scenario | $`n_{\mathrm{test}}`$ | `dgtl` SVR RMSE | Paper SVR RMSE | `dgtl` Ridge RMSE | Paper E2E CGCNN | `dgtl` SVR MAE | `dgtl` SVR $`R^2`$ |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Interpolation (`random`) | 1,804 | **0.055** | 0.055 | 0.081 | 0.063 | 0.035 | 0.995 |
+| Structural (`group`, unseen hosts) | 1,776 | **0.112** | 0.099 | 0.153 | 0.120 | 0.080 | 0.985 |
+| Property (`target`, out-of-range) | 2,035 | 0.198 | 0.205 | **0.190** | 0.378 | 0.144 | 0.976 |
+| Coupled (`target_group`, host + target) | 2,688 | **0.216** | 0.199 | 0.624 | 0.308 | 0.166 | 0.960 |
+
+### Alloys of Interest Temporal Benchmark (MP18 → MP21 — Table II)
+
+Train/validation pool spans `[-1.090, 1.575] eV/atom` (2,261 structures); MP21 test additions (5,539 structures) extend to `4.416 eV/atom`.
+
+| Model | RMSE All | RMSE Inside | RMSE Outside | MAE | $`R^2`$ | Paper (All / In / Out) |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| **`SchNet + DimeNet++` + SVR (`dgtl`)** | **0.209** | 0.127 | **0.578** | 0.114 | **0.937** | — *(ablation discovery)* |
+| **3 GNNs + Ridge (`dgtl`)** | 0.269 | **0.126** | 0.818 | 0.130 | 0.895 | — |
+| **3 GNNs + SVR (`dgtl`)** | 0.296 | 0.151 | 0.881 | 0.143 | 0.873 | `0.296 / 0.151 / 0.881` |
+| Matminer + SVR (`dgtl`) | 0.702 | 0.240 | 2.262 | 0.297 | 0.284 | `0.702 / 0.240 / 2.262` |
+| End-to-end CGCNN *(Paper Table II)* | 0.876 | 0.332 | 2.778 | 0.356 | -0.112 | `0.876 / 0.332 / 2.778` |
+| XGBoost / Linear forest / ALIGNN / RF *(Paper)* | 0.537–0.879 | — | — | 0.239–0.382 | -0.119–0.582 | Ref. `[23]` baselines |
+
+<div align="center">
+<img src="docs/figures/fig1_extrapolation_scenarios.png" width="900" alt="Figure 1: LIC four extrapolation scenarios and AoI MP18->MP21 temporal extrapolation parity plots">
+</div>
+
+### Five Key Findings Beyond the Main Paper
+
+1. **Removing CGCNN Dramatically Improves AoI Extrapolation**: Dropping CGCNN (`SchNet+DimeNet++`) cuts AoI overall RMSE from `0.296` to **`0.209`** and out-of-range RMSE from `0.881` to **`0.578 eV/atom`** — and validation OOF RMSE drops synchronously (`0.076 → 0.059`), so standard CV model selection picks it without peeking at the test set. Conversely, LIC coupled extrapolation needs all 3 GNNs (`0.216` vs `0.283`).
+2. **Quantifying Real Extrapolation via OOD Slope ($`\beta_{\mathrm{OOD}}`$)**: Aggregate RMSE hides flattening. Over test rows beyond `1.575 eV/atom`, `SchNet+DimeNet++` retains slope **`0.76`**, `3GNN+SVR` **`0.66`**, `3GNN+Ridge` **`0.53`**, and `Matminer+SVR` collapses to **`0.10`**.
+3. **Host-Shift Stability vs. Aggressive Extrapolation Trade-Off**: Cubic polynomial SVR (`svr_poly`) pushes AoI OOD slope to `1.44` (`RMSE_out = 0.578`), yet blows up on unseen LIC hosts (`0.476`) alongside `Ridge` (`0.624`) and `svr_linear` (`0.770`). Only bounded-kernel `RBF-SVR` (`0.216`) and `LocalRidge` (`0.276`) survive host shifts cleanly.
+4. **Regime-Dependent Reliability Diagnostics**: RBF dissimilarity $`1 - K_{\max}`$ strongly flags error on AoI temporal extrapolation (Pearson $`r = 0.822`$) but drops to $`r = 0.24`$ on LIC host shifts, whereas Ridge's $`\max_j \lvert x_j w_j \rvert`$ spikes (`r = 0.941`) specifically on exploding host-shift outliers in `lic/eform/target_group/ridge`.
+5. **Generalization to Electronic Properties (`efermi`, Supp. Table S1)**: On Fermi energy across LIC splits, `3GNN+SVR` achieves `0.375 / 0.345 / 1.558 / 1.531 eV` (quantile cuts, vs Paper Table S1's `0.352 / 0.502 / 1.269 / 1.200 eV` vs End-to-end CGCNN `0.381 / 0.613 / 1.517 / 1.330 eV`).
+
+<div align="center">
+<img src="docs/figures/fig2_ablations_and_kernels.png" width="900" alt="Figure 2: GNN feature ablation heatmap and regressor host-stability vs AoI OOD trade-off">
+<img src="docs/figures/fig3_diagnostics_and_thresholds.png" width="900" alt="Figure 3: Reliability diagnostics, threshold sensitivity sweeps, and Fermi energy comparison">
+</div>
+
+---
+
+## Rust (PyO3 + Rayon) Acceleration
+
+Profiling the unmodified Python implementation revealed that per-query `LocalRidge` solves accounted for `13.5 s` on a single 1,800-query predict call (`232 s` in full CV), while fused RBF kernels, 201-`\alpha` Ridge paths, neighbor selection, and periodic triplet building formed secondary bottlenecks. `crates/dgtl-core` + `crates/dgtl-py` (`dgtl_core`) accelerate those exact kernels in parallel safe Rust (zero C/Fortran dependencies) with automatic pure-NumPy fallback (`DGTL_DISABLE_RUST=1` or when uncompiled).
+
+| Benchmark (`AMD64 32-core`, interleaved median) | Pure Python (ms) | Rust `dgtl_core` (ms) | Speedup | Max $`\lvert \mathrm{Rust} - \mathrm{Py} \rvert`$ |
+| :--- | ---: | ---: | ---: | ---: |
+| `local_ridge_predict` (`1800q, n=120`) | 13,477.1 | 13.0 | **1,034.6×** | `5.27e-16` |
+| End-to-end `LocalRidge` 2-stage CV (`n=1200, d=512`) | 232,089.6 | 562.5 | **412.6×** | `1.24e-12` |
+| `topk_neighbors_from_gram` (`5400 × 1800, k=200`) | 74.2 | 4.0 | **18.7×** | `0` (exact) |
+| `ridge_max_contrib` (`5539 × 2304`) | 33.2 | 2.1 | **16.0×** | `0.00` (bit-exact) |
+| `ridge_path_cv_rmse` (`4 folds × 201 α`) | 174.8 | 13.1 | **13.4×** | `8.88e-16` |
+| `fused_rbf_from_gram` (`1800 × 5400`) | 88.2 | 8.4 | **10.5×** | `0.00` (bit-exact) |
+| `build_triplets` (`64 atoms, 2400 edges`) | 9.4 | 1.8 | **5.1×** | `0.00` (bit-exact) |
+| End-to-end `Ridge` 201-`\alpha` CV (`n=1200, d=512`) | 353.8 | 328.9 | **1.08×** *(OpenBLAS eig dominates)* | `0.00` |
+| End-to-end `KernelSVR` RBF (`medium` grid) | 260.8 | 273.4 | **0.95×** *(libsvm QP dominates)* | `0.00` |
+
+> **Honest Scope Note**: For `KernelSVR`, runtime is dominated by `scikit-learn`'s `libsvm` dual QP solver, so end-to-end wall time stays `~1.0×` even though RBF kernel & dissimilarity construction runs `10.5×` faster. For `LocalRidge` and kernel diagnostics, Rust delivers two-to-three orders of magnitude acceleration.
+
+<div align="center">
+<img src="docs/figures/fig4_rust_benchmarks_and_parity.png" width="900" alt="Figure 4: Measured Rust vs Python speedups and machine-precision parity residuals">
+</div>
+
+---
+
+## Installation & Quickstart
+
+### Pure-Python Install (Zero Rust Toolchain Required)
 
 ```bash
-pip install -e .                 # 回归部分：numpy、pandas、scipy、scikit-learn、matplotlib
-bash scripts/fetch_data.sh       # 下载两张数据表和作者发布的嵌入，约 190 MB，放到 data/
+pip install -e ".[dev]"             # numpy, pandas, scipy, scikit-learn, matplotlib, pytest
+bash scripts/fetch_data.sh          # downloads LIC & AoI tables + published CC BY 4.0 embeddings (~190 MB) into data/
 
+python -m dgtl info                 # print active compute backend (Rust or NumPy), regressors, and splits
+pytest -q                           # 23 core/parity tests (plus test_extract.py when PyTorch+pymatgen installed)
+python scripts/verify_math.py       # 24 standalone mathematical, physics & Rust parity checks
+```
+
+### Optional Rust (`dgtl_core`) Build for `1,035×` LocalRidge & Fast Kernels
+
+```bash
+pip install maturin
+maturin develop --release -m crates/dgtl-py/Cargo.toml
+python -m dgtl info                 # confirms "rust (dgtl_core 0.2.0)"
+python benchmarks/run_benchmarks.py # reproduces benchmarks/results.json
+```
+
+### Running Experiments & Reproducing Tables
+
+```bash
+# Single experiments (new flags: --cv-agg pooled|fold_weighted, --local-ridge-refit-pool, --regressor mlp_softplus)
 python -m dgtl run --dataset lic --split target --lower -1.7 --upper 0.1 --regressor svr --plot parity.png
 python -m dgtl run --dataset aoi --split temporal --regressor ridge
-python -m dgtl suite main --jobs 4      # 论文主表，4 核约 20 分钟，可断点续跑
-python -m dgtl suite full --jobs 4 --svr-grid medium   # 加上消融、核函数、阈值扫描、费米能
-python -m dgtl report                   # 生成 results/RESULTS.md 和图
-pytest                                  # 18 项测试
+python -m dgtl run --dataset lic --split target_group --lower -2.6 --upper 0.4 --regressor local_ridge --local-ridge-refit-pool
+
+# Full paper & ablation suites (resumable, CPU-only)
+python -m dgtl suite main --jobs 4
+python -m dgtl suite full --jobs 4 --svr-grid medium
+python -m dgtl report               # refreshes results/RESULTS.md and summary figures
 ```
 
-全程只需要 CPU。Ridge 的 201 个 α 值由一次特征分解得到整条正则化路径；SVR 每折只算一次核矩阵，网格里所有超参数复用。合金数据集的 Ridge 加 SVR 全流程约 80 秒。
-
-### 用在自己的数据上
+### Using Your Own Crystal Structures or Newer Foundation Models
 
 ```bash
-# 1. 从结构提取嵌入（需要 pip install -e ".[gnn]" 和 OC20 检查点）
+# 1. Extract frozen OC20 embeddings (requires pip install -e ".[gnn]" and OC20 checkpoints)
 python -m dgtl.extract.run --csv my.csv --structure-col cif --checkpoint-dir checkpoints --out work/emb
 
-# 2. 回归；--group 指定用来做结构外推的分组列
+# 2. Run regression & extrapolation diagnostics (--embeddings accepts any .npy blocks, e.g. MACE/CHGNet)
 python -m dgtl run --dataset custom --csv my.csv --target band_gap --group host \
     --embeddings work/emb/cgcnn.npy work/emb/schnet.npy work/emb/dimenetpp.npy \
     --split target_group --lower 0.5 --upper 3.0 --regressor svr
 ```
 
-`--embeddings` 接受任意 `.npy` 特征块，所以也可以换成 MACE、CHGNet 等更新的基础模型的嵌入，回归和评测部分不用改。
+---
 
-## 代码结构
+## Known Limitations & Citation
 
-| 文件 | 内容 |
-|---|---|
-| `dgtl/data.py` | 读 LIC、AoI 和自定义数据集，按主键对齐嵌入 |
-| `dgtl/splits.py` | 六种划分，分组场景下验证折同样按组切 |
-| `dgtl/regressors.py` | Ridge 精确路径、预计算核 SVR（RBF、线性、多项式）、相似度局部 Ridge、MLP |
-| `dgtl/pipeline.py` | 归一化、交叉验证选参、四折模型集成预测测试集、指标与可靠性诊断 |
-| `dgtl/experiments.py` | 论文正文和补充材料里的全部实验配置，以及论文参考值 |
-| `dgtl/report.py` | 结果表和对角图 |
-| `dgtl/extract/` | 周期性近邻图、DimeNet 三元组、三个 GNN 的嵌入提取 |
+- **GNN Checkpoint Numerical Audit**: `dgtl/extract/` matches OC20 parameter naming and passes all unit-cell supercell, rotation, and cutoff invariance tests (`tests/test_extract.py`), though original OC20 `.pt` checkpoint URLs could not be downloaded in the offline authoring sandbox; run `python -m dgtl.extract.run --dataset lic --max-rows 50` against `data/lic/embeddings/` once checkpoints are placed in `checkpoints/`.
+- **End-to-End GPU Baselines**: GPU fine-tuned CGCNN / DimeNet++ / ALIGNN baselines from Tables I, II, and S1 are cited directly from the published paper rather than re-trained.
+- **Single Seed & Fermi Thresholds**: Following the paper, each split runs a single seed (`3776`), and `suite full` uses quantile cuts (`q05/q95`, `q01/q99`) for `efermi` since explicit cuts were omitted in the paper text.
 
-## 已知的局限
+```bibtex
+@article{sugiura2026decoupled,
+  title   = {Achieving Robust Extrapolation in Materials Property Prediction via Decoupled Transfer Learning},
+  author  = {Sugiura, Tasuku and Mizoguchi, Teruyasu},
+  journal = {PRX Intelligence},
+  volume  = {1},
+  number  = {2},
+  pages   = {023019},
+  year    = {2026},
+  month   = {nov},
+  doi     = {10.1103/pbrg-x848},
+  url     = {https://doi.org/10.1103/pbrg-x848}
+}
+```
 
-- **嵌入提取模块还没有用真实权重验证过。** 三个网络的结构和参数命名按 OC20 检查点写成，形状、旋转不变性、超胞不变性的测试都通过，但写代码的环境访问不了检查点的下载地址，所以没有和作者发布的嵌入做过逐数值比对。上面的复现结果全部基于作者发布的嵌入。拿到 `cgcnn_all.pt`、`schnet_all_large.pt`、`dimenetpp_all.pt` 后，跑一遍 `dgtl.extract.run --dataset lic --max-rows 50` 与 `data/lic/embeddings/` 对比即可确认。
-- 端到端微调的 CGCNN、DimeNet++ 基线需要 GPU 训练，这里没有重跑，表中直接引用论文数字。
-- 论文没有给出费米能实验的阈值，`full` 套件里用的是目标值的分位数，数字不能与论文补充材料直接比较。
-- 论文对 MLP 回归头用 softplus 激活，这里用 scikit-learn 的 ReLU 实现。
-- 每个实验只跑了一个随机种子，和论文一样没有误差棒。
+### License & Attribution
 
-## 许可
-
-代码 MIT。数据来源与第三方材料见 [NOTICE](NOTICE)。使用时请引用原论文以及 LIC、AoI、Open Catalyst Project 的数据来源。
+- Code (`dgtl`, `crates/`, `scripts/`): **MIT License** ([`LICENSE`](LICENSE)).
+- Datasets, precomputed embeddings, and derived results under [`results/`](results/): **CC BY 4.0** — full provenance and third-party notices in [`NOTICE`](NOTICE).

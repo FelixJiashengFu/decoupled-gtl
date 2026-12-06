@@ -1,0 +1,95 @@
+{
+  "environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD",
+    "cpu_count": 32,
+    "python": "3.14.7",
+    "numpy": "2.5.5",
+    "backend": "rust (dgtl_core 0.2.0)"
+  },
+  "kernels": [
+    {
+      "name": "local_ridge_predict (1800q, n=120)",
+      "python_ms": 13477.07999998238,
+      "rust_ms": 13.026500004343688,
+      "speedup": 1034.5894903073308,
+      "max_diff": 5.273559366969494e-16,
+      "trials": 3,
+      "dims": "n_tr=1800, n_q=1800, n_neighbors=120"
+    },
+    {
+      "name": "topk_neighbors_from_gram (5400x1800)",
+      "python_ms": 74.22119996044785,
+      "rust_ms": 3.9774999604560435,
+      "speedup": 18.660264160489888,
+      "max_diff": 0.0,
+      "trials": 5,
+      "dims": "n_q=1800, n_tr=5400, k=200"
+    },
+    {
+      "name": "fused_rbf_from_gram (1800x5400)",
+      "python_ms": 88.14949996303767,
+      "rust_ms": 8.36069998331368,
+      "speedup": 10.543315767694908,
+      "max_diff": 0.0,
+      "trials": 5,
+      "dims": "n_a=1800, n_b=5400"
+    },
+    {
+      "name": "ridge_path_cv_rmse (201 alphas)",
+      "python_ms": 174.80090004391968,
+      "rust_ms": 13.065400009509176,
+      "speedup": 13.378916827398871,
+      "max_diff": 8.881784197001252e-16,
+      "trials": 5,
+      "dims": "4 folds, n_pool=2400, d=2304, 201 alphas"
+    },
+    {
+      "name": "ridge_max_contrib (5539x2304)",
+      "python_ms": 33.22319994913414,
+      "rust_ms": 2.078799996525049,
+      "speedup": 15.981912644155523,
+      "max_diff": 0.0,
+      "trials": 7,
+      "dims": "n_q=5539, d=2304"
+    },
+    {
+      "name": "build_triplets (64 atoms, 2400e)",
+      "python_ms": 9.397700021509081,
+      "rust_ms": 1.8368000164628029,
+      "speedup": 5.116343606968491,
+      "max_diff": 0.0,
+      "trials": 5,
+      "dims": "n_atoms=64, n_edges=2400"
+    }
+  ],
+  "end_to_end": [
+    {
+      "name": "e2e LocalRidge CV (n=1200,d=512)",
+      "python_ms": 232089.6095999633,
+      "rust_ms": 562.4832999892533,
+      "speedup": 412.61600051841106,
+      "max_diff": 1.2398970739013748e-12,
+      "trials": 3,
+      "dims": "n=1200, d=512, 10 neighbors x 11 alphas"
+    },
+    {
+      "name": "e2e Ridge 201-a CV (n=1200,d=512)",
+      "python_ms": 353.8186000077985,
+      "rust_ms": 328.9286000072025,
+      "speedup": 1.0756699174229636,
+      "max_diff": 0.0,
+      "trials": 5,
+      "dims": "n=1200, d=512, 201 alphas"
+    },
+    {
+      "name": "e2e SVR-RBF medium (libsvm-bound)",
+      "python_ms": 260.7894000248052,
+      "rust_ms": 273.43619999010116,
+      "speedup": 0.9537486259472822,
+      "max_diff": 0.0,
+      "trials": 3,
+      "dims": "n=1200, d=512, 6 grid pts (libsvm QP dominates)"
+    }
+  ]
+}

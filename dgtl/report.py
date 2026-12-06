@@ -97,10 +97,11 @@ def build(runs="results/runs", out="results"):
             a, b = R.get(f"lic/eform/{s}/svr/all"), R.get(f"lic/eform/{s}/ridge/all")
             p = PAPER.get(f"lic/eform/{s}/svr/all", {})
             e2e = PAPER_BASELINES.get(f"lic/eform/{s}", {}).get("End-to-end CGCNN")
+            e2e_rmse = e2e["rmse"] if isinstance(e2e, dict) else e2e
             if not (a or b):
                 continue
             L.append(f"| {SPLIT_NAMES[s]} | {(a or b)['n_test']} | {_f(a and a['test']['rmse'])} | {_f(p.get('rmse'))} | "
-                     f"{_f(b and b['test']['rmse'])} | {_f(e2e)} | {_f(a and a['test']['mae'])} | {_f(a and a['test']['r2'])} |")
+                     f"{_f(b and b['test']['rmse'])} | {_f(e2e_rmse)} | {_f(a and a['test']['mae'])} | {_f(a and a['test']['r2'])} |")
         if _grid(R, [f"lic/eform/{s}/svr/all" for s in lic], [SPLIT_NAMES[s] for s in lic],
                  out / "figures" / "lic_parity_svr.png", "eV/atom"):
             L += ["", "![LIC parity plots](figures/lic_parity_svr.png)", "",
@@ -123,7 +124,11 @@ def build(runs="results/runs", out="results"):
             L.append(f"| {name} | {_f(d['test']['rmse'])} | {_f(d['test_inside'].get('rmse'))} | "
                      f"{_f(d['test_outside'].get('rmse'))} | {_f(d['test']['mae'])} | {_f(d['test']['r2'])} | {ref} |")
         for name, v in PAPER_BASELINES["aoi/eform/temporal"].items():
-            L.append(f"| {name} (paper, not re-run) | {_f(v)} | – | – | – | – | – |")
+            if isinstance(v, dict):
+                L.append(f"| {name} (paper, not re-run) | {_f(v.get('rmse'))} | {_f(v.get('rmse_inside'))} | "
+                         f"{_f(v.get('rmse_outside'))} | {_f(v.get('mae'))} | {_f(v.get('r2'))} | – |")
+            else:
+                L.append(f"| {name} (paper, not re-run) | {_f(v)} | – | – | – | – | – |")
         if _grid(R, [k for _, k in rows[:3]], [n for n, _ in rows[:3]], out / "figures" / "aoi_parity.png", "eV/atom"):
             L += ["", "![AoI parity plots](figures/aoi_parity.png)"]
         L.append("")
