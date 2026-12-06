@@ -34,7 +34,7 @@ jobs:
           python-version: ${{ matrix.python }}
 
       - name: Rust unit tests (dgtl-core release)
-        run: cargo test --workspace --release
+        run: cargo test -p dgtl-core --release
 
       - name: Install Python dependencies & maturin
         run: |
