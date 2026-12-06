@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -41,8 +41,10 @@ jobs:
           python -m pip install -U pip
           python -m pip install -e ".[dev]" "maturin>=1.7,<2"
 
-      - name: Build Rust PyO3 extension (release)
-        run: maturin develop --release -m crates/dgtl-py/Cargo.toml
+      - name: Build & install Rust PyO3 extension (release)
+        run: |
+          maturin build --release -m crates/dgtl-py/Cargo.toml --out "${{ runner.temp }}/wheels"
+          python -m pip install --force-reinstall "${{ runner.temp }}"/wheels/dgtl_core-*.whl
 
       - name: Run pytest with Rust acceleration
         run: pytest -q
