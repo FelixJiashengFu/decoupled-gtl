@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>dgtl · Decoupled GNN Transfer Learning Architecture</title>
+<link rel="icon" type="image/svg+xml" href="assets/logo.svg">
 <style>
 :root {
   --bg: #0b1322; --panel: #111d30; --panel2: #0d1727; --fg: #e6eef8; --muted: #8fa3bc; --line: #23364f;
@@ -43,8 +44,8 @@ button:hover { border-color: var(--teal); color: var(--teal); }
 .legend { display: flex; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 12px; font-size: 0.86rem; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .sw { width: 16px; height: 12px; border-radius: 3px; border: 1.5px solid; display: inline-block; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; min-width: 0; overflow-wrap: anywhere; }
 .card h2 { margin: 0 0 10px; font-size: 1.05rem; color: var(--blue); }
 table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 th, td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
