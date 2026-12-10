@@ -1,6 +1,6 @@
 # decoupled-gtl
 
-[English](README.md) · **简体中文** · [实验结果](results/RESULTS.md) · [架构与源码审计](docs/ARCHITECTURE.md) · [数学原理](docs/MATH_AND_PHYSICS.zh-CN.md) · [研究依据](docs/RESEARCH.md)
+[English](README.md) · **简体中文** · [下载 v0.2.0](https://github.com/FelixJiashengFu/decoupled-gtl/releases/tag/v0.2.0) · [实验结果](results/RESULTS.md) · [架构与源码审计](docs/ARCHITECTURE.md) · [数学原理](docs/MATH_AND_PHYSICS.zh-CN.md) · [研究依据](docs/RESEARCH.md)
 
 [快速开始](#安装与快速开始) · [划分设计](#数据来源与划分设计) · [自定义特征](#使用自己的晶体特征) · [批量复现](#批量复现与结果解读) · [Rust 扩展](#可选-rust-加速)
 

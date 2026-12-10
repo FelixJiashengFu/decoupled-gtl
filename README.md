@@ -1,6 +1,6 @@
 # decoupled-gtl
 
-**English** · [简体中文](README.zh-CN.md) · [Results](results/RESULTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Mathematics](docs/MATH_AND_PHYSICS.md) · [Research sources](docs/RESEARCH.md)
+**English** · [简体中文](README.zh-CN.md) · [Release v0.2.0](https://github.com/FelixJiashengFu/decoupled-gtl/releases/tag/v0.2.0) · [Results](results/RESULTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Mathematics](docs/MATH_AND_PHYSICS.md) · [Research sources](docs/RESEARCH.md)
 
 [Quickstart](#install-and-run) · [Split design](#data-sources-and-split-design) · [Custom features](#use-your-own-crystal-features) · [Reproduction](#reproduce-runs-and-read-the-outputs) · [Rust extension](#optional-rust-acceleration)
 
