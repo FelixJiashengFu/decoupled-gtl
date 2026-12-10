@@ -19,7 +19,7 @@ pub fn build_triplets(
     if vec.len() != n_edges * 3 {
         return Err(format!("vec length {} != {}*3", vec.len(), n_edges));
     }
-    if n_edges == 0 || n_atoms == 0 {
+    if n_edges == 0 {
         return Ok((Vec::new(), Vec::new(), Vec::new()));
     }
 
@@ -59,9 +59,9 @@ pub fn build_triplets(
             for &kj in &incoming_by_dst[starts[j]..starts[j + 1]] {
                 let kj3 = kj * 3;
                 let back = src[kj] == i
-                    && image[kj3] == -im0
-                    && image[kj3 + 1] == -im1
-                    && image[kj3 + 2] == -im2;
+                    && image[kj3].checked_neg() == Some(im0)
+                    && image[kj3 + 1].checked_neg() == Some(im1)
+                    && image[kj3 + 2].checked_neg() == Some(im2);
                 if !back {
                     cnt += 1;
                 }
@@ -99,9 +99,9 @@ pub fn build_triplets(
             for &kj in &incoming_by_dst[starts[j]..starts[j + 1]] {
                 let kj3 = kj * 3;
                 let back = src[kj] == i
-                    && image[kj3] == -im0
-                    && image[kj3 + 1] == -im1
-                    && image[kj3 + 2] == -im2;
+                    && image[kj3].checked_neg() == Some(im0)
+                    && image[kj3 + 1].checked_neg() == Some(im1)
+                    && image[kj3 + 2].checked_neg() == Some(im2);
                 if back {
                     continue;
                 }
@@ -140,9 +140,9 @@ pub fn build_triplets(
                 for &kj in &incoming_by_dst[starts[j]..starts[j + 1]] {
                     let kj3 = kj * 3;
                     let back = src[kj] == i
-                        && image[kj3] == -im0
-                        && image[kj3 + 1] == -im1
-                        && image[kj3 + 2] == -im2;
+                        && image[kj3].checked_neg() == Some(im0)
+                        && image[kj3 + 1].checked_neg() == Some(im1)
+                        && image[kj3 + 2].checked_neg() == Some(im2);
                     if back {
                         continue;
                     }

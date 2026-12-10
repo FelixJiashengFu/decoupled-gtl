@@ -1,18 +1,19 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "dgtl"
-version = "0.1.0"
+version = "0.2.0"
 description = "Decoupled GNN transfer learning: frozen pretrained-GNN embeddings + simple regressors for extrapolative materials property prediction"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE", "NOTICE", "dgtl/extract/LICENSE.cgcnn"]
 dependencies = ["numpy>=1.22", "pandas>=1.4", "scipy>=1.8", "scikit-learn>=1.1", "matplotlib>=3.5"]
 
 [project.optional-dependencies]
-gnn = ["torch", "torch-geometric", "pymatgen", "tqdm"]
+gnn = ["torch>=2.6", "torch-geometric", "pymatgen", "tqdm"]
 dev = ["pytest"]
 
 [project.scripts]
@@ -22,4 +23,4 @@ dgtl = "dgtl.cli:main"
 include = ["dgtl*"]
 
 [tool.setuptools.package-data]
-"dgtl.extract" = ["*.json"]
+"dgtl.extract" = ["*.json", "LICENSE.cgcnn"]

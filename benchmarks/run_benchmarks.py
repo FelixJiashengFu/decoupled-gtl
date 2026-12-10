@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Interleaved Rust (`dgtl_core`) vs pure-NumPy benchmarks for decoupled-gtl.
 
-Writes machine-readable results to `benchmarks/results.json`. All timings use
+Writes machine-readable results to `work/benchmarks.json` by default. Timings use
 interleaved warmup + repeated median trials on realistic LIC / AoI dimensions.
 """
 from __future__ import annotations
 
-import json
+import argparse
 import os
 import platform
 import statistics
@@ -16,20 +16,19 @@ from pathlib import Path
 import numpy as np
 
 from dgtl import _backend
+from dgtl.artifacts import json_text
 from dgtl.data import Dataset
 from dgtl.pipeline import run as run_pipeline
 from dgtl.regressors import KernelSVR, LocalRidge, Ridge
 from dgtl.splits import make_split
 
-ROOT = Path(__file__).resolve().parent.parent
-OUT = Path(__file__).resolve().parent / "results.json"
-
-
-def _bench_pair(name: str, fn_py, fn_rs, verify_fn, trials: int = 5):
+def _bench_pair(name: str, fn_py, fn_rs, verify_fn, trials: int = 5, parity_atol=1e-8):
     # Warmup both paths and check parity first
     out_py = fn_py()
     out_rs = fn_rs()
     max_diff = float(verify_fn(out_py, out_rs))
+    if not np.isfinite(max_diff) or max_diff > parity_atol:
+        raise RuntimeError(f"{name}: parity failed ({max_diff:.3g} > {parity_atol:g})")
 
     t_py, t_rs = [], []
     for r in range(trials):
@@ -61,6 +60,7 @@ def _bench_pair(name: str, fn_py, fn_rs, verify_fn, trials: int = 5):
         "rust_ms": med_rs * 1000.0,
         "speedup": speedup,
         "max_diff": max_diff,
+        "parity_atol": parity_atol,
         "trials": trials,
     }
 
@@ -78,10 +78,14 @@ def _with_backend(rust_on: bool, fn):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=Path("work/benchmarks.json"))
+    args = parser.parse_args()
     if not _backend._RUST:
         raise RuntimeError("dgtl_core Rust extension must be compiled before running benchmarks")
 
-    print(f"Benchmarking dgtl (`{_backend.backend_name()}`) on {platform.processor()} ({os.cpu_count()} cores)...")
+    rust_backend = _with_backend(True, _backend.backend_name)
+    print(f"Benchmarking dgtl ({rust_backend}) on {platform.processor()} ({os.cpu_count()} logical CPUs)")
     rng = np.random.default_rng(42)
 
     # 1. LocalRidge per-query doubly-centered dual Gram solve (LIC-scale: n_tr=1800, n_q=1800, n=120)
@@ -213,6 +217,7 @@ def main():
         lambda: _with_backend(True, lambda: run_pipeline(ds_e2e, sp_e2e, svr_reg)),
         lambda a, b: float(abs(a.test["rmse"] - b.test["rmse"])),
         trials=3,
+        parity_atol=1e-5,  # independently rounded kernels go through the iterative libsvm solver
     )
     b_e2e_svr["dims"] = "n=1200, d=512, 6 grid pts (libsvm QP dominates)"
 
@@ -223,13 +228,17 @@ def main():
             "cpu_count": os.cpu_count(),
             "python": platform.python_version(),
             "numpy": np.__version__,
-            "backend": _backend.backend_name(),
+            "backend": rust_backend,
+            "pipeline_preprocessing": "fold",
+            "thread_env": {name: os.environ.get(name) for name in
+                           ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS", "RAYON_NUM_THREADS")},
         },
         "kernels": [b_lr, b_topk, b_rbf, b_rpath, b_rdiag, b_trip],
         "end_to_end": [b_e2e_lr, b_e2e_ridge, b_e2e_svr],
     }
-    OUT.write_text(json.dumps(payload, indent=2))
-    print(f"Wrote {OUT}")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json_text(payload), encoding="utf-8")
+    print(f"Wrote {args.out}")
 
 
 if __name__ == "__main__":

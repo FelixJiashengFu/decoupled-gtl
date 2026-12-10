@@ -29,6 +29,9 @@ fn require_contiguous_2d<'a, T: numpy::Element>(
     name: &str,
 ) -> PyResult<(&'a [T], usize, usize)> {
     let shape = arr.shape();
+    if !arr.is_c_contiguous() {
+        return Err(PyValueError::new_err(format!("{name} must be C-contiguous")));
+    }
     let slice = arr
         .as_slice()
         .map_err(|_| PyValueError::new_err(format!("{name} must be C-contiguous")))?;

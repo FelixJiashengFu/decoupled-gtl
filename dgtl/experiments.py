@@ -1,13 +1,13 @@
-"""The experiment suite: every scenario in the paper (and its supplement) as a named config."""
+"""Named benchmark configurations and resumable batch execution."""
 from __future__ import annotations
 
-import json
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from itertools import combinations
 from pathlib import Path
 
 import numpy as np
 
+from .artifacts import cached, provenance, write_run
 from .data import ALL_GNNS, load_dataset
 from .pipeline import run
 from .regressors import get_regressor
@@ -74,6 +74,8 @@ def _cfg(dataset, split, reg, gnns=ALL_GNNS, target="eform", features="gnn", tag
 
 def suite(name: str = "main") -> list[dict]:
     """main: headline tables. full: + ablations, kernels, threshold scans, Fermi energy."""
+    if name not in ("main", "full"):
+        raise ValueError("suite must be main or full")
     c = []
     for sp, kw in LIC_SPLITS.items():
         for reg in ("svr", "ridge"):
@@ -118,53 +120,80 @@ def suite(name: str = "main") -> list[dict]:
     return out
 
 
-def run_config(cfg: dict, data_dir: str, out_dir: str, svr_grid="paper", force=False) -> dict:
-    out = Path(out_dir) / (_run_stem(cfg["key"]) + ".json")
-    if out.exists() and not force:
-        return json.loads(out.read_text())
-    kw = {"gnns": ALL_GNNS} if cfg["features"] == "gnn" else {"features": "matminer"}
+def select_configs(name, only=None):
+    configs = [config for config in suite(name) if not only or only in config["key"]]
+    if not configs:
+        raise ValueError(f"no {name} experiments match {only!r}")
+    return configs
+
+
+def run_config(cfg: dict, data_dir: str, out_dir: str, svr_grid="paper", force=False, *,
+               preprocessing="fold") -> dict:
+    prefix = Path(out_dir) / _run_stem(cfg["key"])
+    data_kw = {"gnns": cfg["gnns"]} if cfg["features"] == "gnn" else {"features": "matminer"}
     if cfg["dataset"] == "lic":
-        kw["target"] = cfg["target"]
-    ds = load_dataset(cfg["dataset"], data_dir, **kw)
-    skw = dict(cfg["split_kw"])
-    for b in ("lower", "upper"):                       # 'q05' -> 5th percentile of the target
-        if isinstance(skw.get(b), str):
-            skw[b] = float(np.quantile(ds.y, int(skw[b][1:]) / 100))
-    sp = make_split(ds, cfg["split"], **skw)
-    res = run(ds, sp, get_regressor(cfg["regressor"], svr_grid),
-              gnns=cfg["gnns"] if cfg["features"] == "gnn" else None)
-    d = res.summary()
-    d.update(key=cfg["key"], split_description=sp.description, split_kw=skw, n_pool=int(sp.pool.sum()),
-             n_test=int(sp.test.sum()), target=cfg["target"], unit=ds.unit,
-             svr_grid=svr_grid if cfg["regressor"].startswith("svr") else None)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    extra = {}
-    if res.diagnostic:
-        extra["diag_score"] = res.diagnostic["score"]
-    if "group" in ds.meta:
-        extra["group_test"] = ds.meta["group"].to_numpy()[sp.test].astype(str)
-    np.savez_compressed(out.with_suffix(".npz"), y_test=res.y_test, pred_test=res.pred_test, y_oof=res.y_oof,
-                        pred_oof=res.pred_oof, **extra)
-    out.write_text(json.dumps(d, indent=1))
-    return d
+        data_kw["target"] = cfg["target"]
+    ds = load_dataset(cfg["dataset"], data_dir, **data_kw)
+    split_kw = dict(cfg["split_kw"])
+    for bound in ("lower", "upper"):
+        if isinstance(split_kw.get(bound), str):  # e.g. "q05" is the 5th target percentile
+            split_kw[bound] = float(np.quantile(ds.y, int(split_kw[bound][1:]) / 100))
+    split = make_split(ds, cfg["split"], **split_kw)
+    grid = svr_grid if cfg["regressor"].startswith("svr") else None
+    config = {**cfg, "split_kw": split_kw, "svr_grid": grid, "preprocessing": preprocessing,
+              "cv_agg": "pooled", "test_fit": "fold_ensemble"}
+    fingerprint = provenance(ds, split, config)
+    if not force:
+        existing = cached(prefix, fingerprint)
+        if existing is not None:
+            return existing
+
+    result = run(ds, split, get_regressor(cfg["regressor"], svr_grid), preprocessing=preprocessing)
+    summary = result.summary()
+    summary.update(key=cfg["key"], split_description=split.description, split_kw=split_kw,
+                   n_pool=int(split.pool.sum()), n_test=int(split.test.sum()), target=cfg["target"],
+                   unit=ds.unit, svr_grid=grid, provenance=fingerprint)
+    write_run(prefix, summary, result, ds, split)
+    return summary
 
 
-def run_suite(name, data_dir, out_dir, jobs=1, svr_grid="paper", force=False, only=None):
-    cfgs = [c for c in suite(name) if not only or only in c["key"]]
-    done = []
-    if jobs <= 1:
-        for c in cfgs:
-            d = run_config(c, data_dir, out_dir, svr_grid, force)
-            print(f"{d['key']:55s} test rmse {d['test']['rmse']:.3f}  ({d['seconds']:.0f}s)", flush=True)
-            done.append(d)
-        return done
-    with ProcessPoolExecutor(jobs) as ex:
-        futs = {ex.submit(run_config, c, data_dir, out_dir, svr_grid, force): c for c in cfgs}
-        for f in as_completed(futs):
+def _show_completed(summary):
+    print(f"{summary['key']:55s} test RMSE {summary['test']['rmse']:.3f}  "
+          f"({summary['seconds']:.0f}s fit)", flush=True)
+
+
+def run_suite(name, data_dir, out_dir, jobs=1, svr_grid="paper", force=False, only=None, *,
+              preprocessing="fold"):
+    configs = select_configs(name, only)
+    if jobs < 1:
+        raise ValueError("--jobs must be at least 1")
+    if svr_grid not in ("paper", "medium", "fast"):
+        raise ValueError("svr_grid must be paper, medium, or fast")
+    done, failed = {}, []
+
+    if jobs == 1:
+        for config in configs:
             try:
-                d = f.result()
-                print(f"{d['key']:55s} test rmse {d['test']['rmse']:.3f}  ({d['seconds']:.0f}s)", flush=True)
-                done.append(d)
-            except Exception as e:                       # keep the rest of the suite going
-                print(f"FAILED {futs[f]['key']}: {e!r}", flush=True)
-    return done
+                summary = run_config(config, data_dir, out_dir, svr_grid, force, preprocessing=preprocessing)
+            except Exception as exc:
+                failed.append(f"{config['key']}: {exc}")
+                continue
+            _show_completed(summary)
+            done[summary["key"]] = summary
+    else:
+        with ProcessPoolExecutor(jobs) as executor:
+            futures = {executor.submit(run_config, cfg, data_dir, out_dir, svr_grid, force,
+                                       preprocessing=preprocessing): cfg for cfg in configs}
+            for future in as_completed(futures):
+                try:
+                    summary = future.result()
+                except Exception as exc:
+                    failed.append(f"{futures[future]['key']}: {exc}")
+                    continue
+                _show_completed(summary)
+                done[summary["key"]] = summary
+
+    if failed:
+        failures = "\n".join(failed)
+        raise ValueError(f"{len(failed)} of {len(configs)} experiments failed:\n{failures}")
+    return [done[config["key"]] for config in configs]

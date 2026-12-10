@@ -1,4 +1,4 @@
-"""The three OC20 S2EF feature extractors, with parameter names that match the released checkpoints.
+"""Feature extractors for the three OC20 S2EF All checkpoints.
 
 Embeddings are taken before each network's energy head and mean-pooled over atoms:
   cgcnn      512  node features after the 3 graph convolutions
@@ -9,6 +9,8 @@ Embeddings are taken before each network's energy head and mean-pooled over atom
 from __future__ import annotations
 
 import json
+import pickle
+from collections.abc import Mapping
 from pathlib import Path
 
 import torch
@@ -18,11 +20,17 @@ from .graph import triplets
 
 CHECKPOINTS = {"cgcnn": "cgcnn_all.pt", "schnet": "schnet_all_large.pt", "dimenetpp": "dimenetpp_all.pt"}
 DIMS = {"cgcnn": 512, "schnet": 1024, "dimenetpp": 768}
+MAX_ATOMIC_NUMBER = {"cgcnn": 100, "schnet": 99, "dimenetpp": 94}
+_HEAD_PREFIXES = {
+    "cgcnn": ("conv_to_fc.", "fcs.", "fc_out."),
+    "schnet": ("lin1.", "lin2."),
+    "dimenetpp": ("output_blocks.",),
+}
 
 
 def _scatter_mean(x, index, n):
-    out = torch.zeros(n, x.shape[1], dtype=x.dtype).index_add_(0, index, x)
-    cnt = torch.zeros(n, dtype=x.dtype).index_add_(0, index, torch.ones(len(index), dtype=x.dtype))
+    out = x.new_zeros((n, x.shape[1])).index_add_(0, index, x)
+    cnt = x.new_zeros((n,)).index_add_(0, index, x.new_ones((len(index),)))
     return out / cnt.clamp(min=1).unsqueeze(1)
 
 
@@ -74,8 +82,6 @@ class CGCNN(nn.Module):
         self.distance_expansion = GaussianSmearing(0.0, cutoff, num_gaussians)
 
     def embed(self, g):
-        if int(g["z"].max()) > 100:
-            raise ValueError("CGCNN element table covers Z <= 100")
         h = self.embedding_fc(self.embedding[g["z"] - 1])
         ea = self.distance_expansion(g["dist"])
         for conv in self.convs:
@@ -98,13 +104,20 @@ def _dimenetpp():
 class Extractor(nn.Module):
     def __init__(self, name: str):
         super().__init__()
+        if name not in DIMS:
+            raise ValueError(f"unknown extractor {name!r}; choose from {', '.join(DIMS)}")
         self.name = name
         self.net = {"cgcnn": CGCNN, "schnet": _schnet, "dimenetpp": _dimenetpp}[name]()
+        self.requires_grad_(False)
         self.eval()
 
     @torch.no_grad()
     def forward(self, g: dict) -> torch.Tensor:
-        net, n = self.net, g["z"].numel()
+        net, z = self.net, g["z"]
+        n = z.numel()
+        max_z = MAX_ATOMIC_NUMBER[self.name]
+        if n == 0 or int(z.min()) < 1 or int(z.max()) > max_z:
+            raise ValueError(f"{self.name} requires a nonempty structure with atomic numbers 1 through {max_z}")
         if self.name == "cgcnn":
             return net.embed(g)
         if self.name == "schnet":
@@ -125,26 +138,38 @@ class Extractor(nn.Module):
         return torch.cat(out)
 
     def load_checkpoint(self, path) -> dict:
-        """Load OC20 weights. Returns the keys that did not line up, and raises if any learned
-        parameter of the feature-extraction path is missing."""
+        """Load a weights-only checkpoint and validate the complete embedding path."""
         try:
             ckpt = torch.load(path, map_location="cpu", weights_only=True)
-        except Exception:                                   # OC20 files also pickle their config
-            ckpt = torch.load(path, map_location="cpu", weights_only=False)
-        state = ckpt.get("state_dict", ckpt)
+        except pickle.UnpicklingError as exc:
+            raise ValueError(f"{path}: expected a weights-only checkpoint") from exc
+        state = ckpt.get("state_dict", ckpt) if isinstance(ckpt, Mapping) else None
+        if not isinstance(state, Mapping):
+            raise ValueError(f"{path}: expected a tensor state dict")
         clean = {}
         for k, v in state.items():
+            if not isinstance(k, str) or not isinstance(v, torch.Tensor):
+                raise ValueError(f"{path}: expected string keys and tensor values in the state dict")
             while k.startswith("module."):
                 k = k[len("module."):]
+            if k in clean:
+                raise ValueError(f"{path}: duplicate checkpoint key {k!r}")
             clean[k] = v
         own = self.net.state_dict()
-        shape_bad = [k for k, v in clean.items() if k in own and own[k].shape != v.shape]
-        if shape_bad:
-            raise RuntimeError(f"{self.name}: shape mismatch for {shape_bad[:5]} - wrong checkpoint?")
-        res = self.net.load_state_dict(clean, strict=False)
-        learned = {k for k, _ in self.net.named_parameters()}
-        missing = [k for k in res.missing_keys if k in learned]
+        head = _HEAD_PREFIXES[self.name]
+        required = [key for key in own if not key.startswith(head) and not key.endswith(".num_batches_tracked")]
+        missing = [key for key in required if key not in clean]
         if missing:
-            raise RuntimeError(f"{self.name}: checkpoint lacks parameters {missing[:8]}")
-        return {"missing_buffers": [k for k in res.missing_keys if k not in learned],
-                "unexpected": list(res.unexpected_keys)}
+            raise RuntimeError(f"{self.name}: checkpoint lacks feature tensors {missing[:8]}")
+        shape_bad = [key for key in required if own[key].shape != clean[key].shape]
+        if shape_bad:
+            raise RuntimeError(f"{self.name}: checkpoint feature shape mismatch for {shape_bad[:5]}")
+        compatible = {key: value for key, value in clean.items() if key in own and value.shape == own[key].shape}
+        self.net.load_state_dict(compatible, strict=False)
+        self.eval()
+        learned = dict(self.net.named_parameters())
+        return {
+            "missing_buffers": [key for key in own if key not in compatible and key not in learned],
+            "missing_head": [key for key in own if key not in compatible and key.startswith(head)],
+            "unexpected": [key for key in clean if key not in compatible],
+        }

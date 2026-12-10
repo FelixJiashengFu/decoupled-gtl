@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Independent 24-check numerical & mathematical verification suite for decoupled-gtl.
 
-Verifies every mathematical identity, regression asymptotic, CV invariance, Rust parity
-bound, and published-vs-reproduced artifact consistency check without requiring external data
+Exercises selected mathematical identities, regression asymptotics, CV invariants and Rust
+parity, and recomputes archived metrics from prediction arrays without requiring external data
 downloads. Prints one line per check and terminates with ``ALL PASS (24/24)`` on success.
 """
 from __future__ import annotations
 
 import json
 import os
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +20,7 @@ from sklearn.svm import SVR
 
 from dgtl import _backend
 from dgtl.data import Dataset
+from dgtl.experiments import _run_stem
 from dgtl.pipeline import metrics, run as run_pipeline
 from dgtl.regressors import KernelSVR, LocalRidge, MLPSoftplusSession, Ridge, RidgeSession
 from dgtl.splits import make_split
@@ -207,7 +207,8 @@ def main() -> int:
     for kind, kw in [("random", {}), ("group", {}), ("target", {"lower": -0.8, "upper": 0.8}),
                      ("target_group", {"lower": -1.5, "upper": 1.5}), ("temporal", {}), ("nelements", {})]:
         sp = make_split(ds14, kind, **kw)
-        if np.any(sp.test & sp.pool):
+        if (not sp.test.any() or not sp.pool.any() or np.any(sp.fold[sp.test] != -1)
+                or not np.array_equal(np.unique(sp.fold[sp.pool]), np.arange(sp.n_folds))):
             ok14 = False
         if kind in ("group", "target_group"):
             g = meta14["group"].to_numpy()
@@ -216,7 +217,7 @@ def main() -> int:
             for k in range(sp.n_folds):
                 if set(g[sp.fold == k]) & set(g[sp.pool & (sp.fold != k)]):
                     ok14 = False
-    check("6 split protocols & zero host leakage", ok14, "all 6 split kinds disjoint + grouped CV")
+    check("6 split protocols and grouped isolation", ok14, "fold coverage; no group overlap in grouped modes")
 
     # 15. Extrapolation slope quantifier (1.0 ideal linear vs 0.0 clamped)
     y_t15 = np.linspace(2.0, 5.0, 50)
@@ -298,15 +299,43 @@ def main() -> int:
 
     # 24. Published-vs-reproduced artifact audit on results/summary.json & .npz
     summary = json.loads((ROOT / "results" / "summary.json").read_text())
+    runs = ROOT / "results" / "runs"
+    checked = 0
+    for key, recorded in summary.items():
+        prefix = runs / _run_stem(key)
+        manifest = json.loads(Path(f"{prefix}.json").read_text(encoding="utf-8"))
+        if json.dumps(manifest, sort_keys=True) != json.dumps(recorded, sort_keys=True):
+            print(f"Manifest differs from summary: {key}")
+            continue
+        with np.load(Path(f"{prefix}.npz")) as data:
+            y_oof, pred_oof = data["y_oof"], data["pred_oof"]
+            y_test, pred_test = data["y_test"], data["pred_test"]
+            train_range = [y_oof.min(), y_oof.max()]
+            outside = (y_test < train_range[0]) | (y_test > train_range[1])
+            samples = {"oof": (y_oof, pred_oof), "test": (y_test, pred_test),
+                       "test_inside": (y_test[~outside], pred_test[~outside]),
+                       "test_outside": (y_test[outside], pred_test[outside])}
+            consistent = np.allclose(train_range, recorded["train_range"], rtol=0, atol=1e-12)
+            for name, series in samples.items():
+                scored = metrics(*series)
+                stored = recorded[name]
+                consistent &= scored["n"] == stored["n"]
+                if scored["n"]:
+                    consistent &= np.isclose(scored["rmse"], stored["rmse"], rtol=0, atol=1e-12)
+        if consistent:
+            checked += 1
+        else:
+            print(f"Prediction arrays differ from metrics: {key}")
+
     aoi_svr = summary["aoi/eform/temporal/svr/all"]
     aoi_sd = summary["aoi/eform/temporal/svr/schnet+dimenetpp"]
     lic_tg_ridge = summary["lic/eform/target_group/ridge/all"]
-    aoi_npz = np.load(ROOT / "results" / "runs" / "aoi__eform__temporal__svr__all.npz")
-    err_npz = np.abs(aoi_npz["pred_test"] - aoi_npz["y_test"])
-    r_diag = float(pearsonr(aoi_npz["diag_score"], err_npz)[0])
+    with np.load(runs / "aoi__eform__temporal__svr__all.npz") as aoi_npz:
+        err_npz = np.abs(aoi_npz["pred_test"] - aoi_npz["y_test"])
+        r_diag = float(pearsonr(aoi_npz["diag_score"], err_npz)[0])
     reduction = (2.778 - aoi_svr["test_outside"]["rmse"]) / 2.778
     ok24 = (
-        len(summary) == 79
+        len(summary) == checked == 79
         and abs(aoi_svr["test_outside"]["rmse"] - 0.881085) < 1e-3
         and abs(reduction - 0.6828) < 1e-2
         and abs(aoi_sd["test"]["rmse"] - 0.209) < 1e-3
@@ -316,7 +345,7 @@ def main() -> int:
     check(
         "Summary & NPZ 79-run provenance audit",
         ok24,
-        f"runs={len(summary)}, AoI OOD drop={reduction*100:.1f}%, diag r={r_diag:.3f}",
+        f"checked {checked}/{len(summary)} runs, AoI OOD drop={reduction*100:.1f}%, diag r={r_diag:.3f}",
     )
 
     passed = sum(1 for _, ok, _ in CHECKS if ok)

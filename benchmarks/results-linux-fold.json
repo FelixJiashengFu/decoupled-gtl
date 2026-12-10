@@ -1,0 +1,118 @@
+{
+  "environment": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "processor": "",
+    "cpu_count": 5,
+    "python": "3.12.14",
+    "numpy": "2.5.5",
+    "backend": "rust (dgtl_core 0.2.0)",
+    "pipeline_preprocessing": "fold",
+    "thread_env": {
+      "OPENBLAS_NUM_THREADS": "2",
+      "MKL_NUM_THREADS": null,
+      "OMP_NUM_THREADS": null,
+      "RAYON_NUM_THREADS": "2"
+    },
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+    "cpu_quota": 4,
+    "scipy": "1.18.1",
+    "scikit_learn": "1.10.0",
+    "rust": "1.100.1"
+  },
+  "kernels": [
+    {
+      "name": "local_ridge_predict (1800q, n=120)",
+      "python_ms": 858.3040920000258,
+      "rust_ms": 310.0968580000085,
+      "speedup": 2.7678580735571408,
+      "max_diff": 5.551115123125783e-16,
+      "parity_atol": 1e-08,
+      "trials": 3,
+      "dims": "n_tr=1800, n_q=1800, n_neighbors=120"
+    },
+    {
+      "name": "topk_neighbors_from_gram (5400x1800)",
+      "python_ms": 720.7663149999917,
+      "rust_ms": 24.49198400000796,
+      "speedup": 29.428661842983296,
+      "max_diff": 0.0,
+      "parity_atol": 1e-08,
+      "trials": 5,
+      "dims": "n_q=1800, n_tr=5400, k=200"
+    },
+    {
+      "name": "fused_rbf_from_gram (1800x5400)",
+      "python_ms": 73.29377800004977,
+      "rust_ms": 36.46500500002503,
+      "speedup": 2.0099758110549955,
+      "max_diff": 2.7755575615628914e-17,
+      "parity_atol": 1e-08,
+      "trials": 5,
+      "dims": "n_a=1800, n_b=5400"
+    },
+    {
+      "name": "ridge_path_cv_rmse (201 alphas)",
+      "python_ms": 150.07715199999438,
+      "rust_ms": 391.0217509999825,
+      "speedup": 0.3838076823506453,
+      "max_diff": 1.1102230246251565e-15,
+      "parity_atol": 1e-08,
+      "trials": 5,
+      "dims": "4 folds, n_pool=2400, d=2304, 201 alphas"
+    },
+    {
+      "name": "ridge_max_contrib (5539x2304)",
+      "python_ms": 34.392706000005546,
+      "rust_ms": 4.406242000015936,
+      "speedup": 7.805450994267032,
+      "max_diff": 0.0,
+      "parity_atol": 1e-08,
+      "trials": 7,
+      "dims": "n_q=5539, d=2304"
+    },
+    {
+      "name": "build_triplets (64 atoms, 2400e)",
+      "python_ms": 10.888668999996298,
+      "rust_ms": 1.8793790000017907,
+      "speedup": 5.793759002301251,
+      "max_diff": 4.440892098500626e-16,
+      "parity_atol": 1e-08,
+      "trials": 5,
+      "dims": "n_atoms=64, n_edges=2400"
+    }
+  ],
+  "end_to_end": [
+    {
+      "name": "e2e LocalRidge CV (n=1200,d=512)",
+      "python_ms": 9912.261376000004,
+      "rust_ms": 10497.852034999994,
+      "speedup": 0.9442180498403271,
+      "max_diff": 9.592326932761353e-14,
+      "parity_atol": 1e-08,
+      "trials": 3,
+      "dims": "n=1200, d=512, 10 neighbors x 11 alphas"
+    },
+    {
+      "name": "e2e Ridge 201-a CV (n=1200,d=512)",
+      "python_ms": 201.2828759999934,
+      "rust_ms": 202.27712199999814,
+      "speedup": 0.9950847333095596,
+      "max_diff": 0.0,
+      "parity_atol": 1e-08,
+      "trials": 5,
+      "dims": "n=1200, d=512, 201 alphas"
+    },
+    {
+      "name": "e2e SVR-RBF medium (libsvm-bound)",
+      "python_ms": 433.3985899999675,
+      "rust_ms": 443.3860530000402,
+      "speedup": 0.9774745666163933,
+      "max_diff": 1.7763568394002505e-15,
+      "parity_atol": 1e-05,
+      "trials": 3,
+      "dims": "n=1200, d=512, 6 grid pts (libsvm QP dominates)"
+    }
+  ],
+  "recorded_on": "2026-12-10",
+  "command": "OPENBLAS_NUM_THREADS=2 RAYON_NUM_THREADS=2 python benchmarks/run_benchmarks.py --out work/benchmarks.json"
+}

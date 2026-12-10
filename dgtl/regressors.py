@@ -7,16 +7,25 @@ a laptop CPU instead of needing a GPU SVR.
 """
 from __future__ import annotations
 
+from operator import index
+
 import numpy as np
 from sklearn.svm import SVR
 
 from . import _backend
 
 
-def _sqdist(A: np.ndarray, B: np.ndarray) -> np.ndarray:
-    d = (A * A).sum(1)[:, None] + (B * B).sum(1)[None, :] - 2.0 * (A @ B.T)
-    np.maximum(d, 0.0, out=d)
-    return d
+def _session_inputs(Xtr, ytr, queries):
+    Xtr, ytr = np.asarray(Xtr, dtype=np.float64), np.asarray(ytr, dtype=np.float64)
+    if Xtr.ndim != 2 or 0 in Xtr.shape or ytr.shape != (len(Xtr),):
+        raise ValueError("training requires a nonempty 2-D feature matrix and one target per row")
+    if not np.isfinite(Xtr).all() or not np.isfinite(ytr).all():
+        raise ValueError("training features and targets must be finite")
+    queries = {k: np.asarray(Xq, dtype=np.float64) for k, Xq in queries.items()}
+    for key, Xq in queries.items():
+        if Xq.ndim != 2 or Xq.shape[1] != Xtr.shape[1] or not np.isfinite(Xq).all():
+            raise ValueError(f"query {key!r} must have finite values and the same columns as training features")
+    return Xtr, ytr, queries
 
 
 # --------------------------------------------------------------------------- ridge
@@ -24,29 +33,32 @@ class RidgeSession:
     """Exact ridge path from one eigendecomposition (intercept unpenalised, like sklearn)."""
 
     def __init__(self, Xtr, ytr, queries):
+        Xtr, ytr, queries = _session_inputs(Xtr, ytr, queries)
         self.mu, self.ybar = Xtr.mean(0), ytr.mean()
         Xc = Xtr - self.mu
         n, d = Xc.shape
         if n >= d:
             s, V = np.linalg.eigh(Xc.T @ Xc)
-            self.V = V
         else:                                   # dual form: fewer samples than features
             s, U = np.linalg.eigh(Xc @ Xc.T)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                V = Xc.T @ (U / np.sqrt(np.maximum(s, 1e-300)))
-            self.V = V
         self.s = np.maximum(s, 0.0)
-        self.c = self.V.T @ (Xc.T @ (ytr - self.ybar))
         self.tol = self.s.max() * max(n, d) * np.finfo(float).eps
+        if n < d:
+            scale = np.divide(1.0, np.sqrt(self.s), out=np.zeros_like(self.s), where=self.s > self.tol)
+            V = Xc.T @ (U * scale)
+        self.V = V
+        self.c = self.V.T @ (Xc.T @ (ytr - self.ybar))
         self.Q = {k: (Xq - self.mu) @ self.V for k, Xq in queries.items()}
 
     def _inv(self, alpha):
-        # alpha = 0 gives the minimum-norm least-squares solution (what LinearRegression returns)
-        return np.where(self.s > self.tol, 1.0 / (np.maximum(self.s, 1e-300) + alpha), 0.0)
+        alpha = _backend.validate_alpha(alpha)
+        # At alpha = 0, invert only the eigenvalues above the numerical rank threshold.
+        return np.divide(1.0, np.maximum(self.s, 1e-300) + alpha,
+                         out=np.zeros_like(self.s), where=self.s > self.tol)
 
-    def predict(self, p):
+    def predict(self, p, keys=None):
         w = self._inv(p["alpha"]) * self.c
-        return {k: Q @ w + self.ybar for k, Q in self.Q.items()}
+        return {k: self.Q[k] @ w + self.ybar for k in (self.Q if keys is None else keys)}
 
     def coef(self, p):
         return self.V @ (self._inv(p["alpha"]) * self.c)
@@ -60,6 +72,9 @@ class Ridge:
     name = "ridge"
 
     def __init__(self, alpha_max=10.0, alpha_step=0.05):
+        alpha_max = _backend.validate_alpha(alpha_max)
+        if not np.isfinite(alpha_step) or alpha_step <= 0:
+            raise ValueError("alpha_step must be finite and positive")
         self.grid = [{"alpha": float(a)} for a in np.arange(0.0, alpha_max + 1e-9, alpha_step)]
 
     def session(self, Xtr, ytr, queries):
@@ -69,8 +84,10 @@ class Ridge:
 # --------------------------------------------------------------------------- SVR
 class SVRSession:
     def __init__(self, Xtr, ytr, queries, kernel, degree, max_iter):
+        Xtr, ytr, queries = _session_inputs(Xtr, ytr, queries)
         self.ytr, self.kernel, self.max_iter = ytr, kernel, max_iter
-        self.gamma = 1.0 / (Xtr.shape[1] * Xtr.var())          # sklearn / cuML gamma='scale'
+        variance = Xtr.var()
+        self.gamma = 1.0 / (Xtr.shape[1] * variance) if variance > 0 else 1.0  # sklearn gamma='scale'
         self._max_sim = {}
         if kernel == "rbf":
             sq_t = np.einsum("ij,ij->i", Xtr, Xtr)
@@ -90,10 +107,11 @@ class SVRSession:
         else:
             raise ValueError(kernel)
 
-    def predict(self, p):
+    def predict(self, p, keys=None):
         m = SVR(kernel="precomputed", C=p["C"], epsilon=p["epsilon"], cache_size=2000, max_iter=self.max_iter)
         m.fit(self.Ktt, self.ytr)
-        return {k: m.predict(K) for k, K in self.Kq.items()}
+        return {k: m.predict(self.Kq[k]) if len(self.Kq[k]) else np.empty(0)
+                for k in (self.Kq if keys is None else keys)}
 
     def diagnostic(self, p, key="test"):
         """1 - max_i K(x, x_i): distance to the nearest training point in RBF kernel space."""
@@ -106,9 +124,19 @@ class SVRSession:
 
 class KernelSVR:
     def __init__(self, kernel="rbf", grid="paper", degree=3, max_iter=-1):
+        if kernel not in ("rbf", "linear", "poly"):
+            raise ValueError(f"unsupported SVR kernel {kernel!r}")
+        if kernel == "poly":
+            degree = index(degree)
+            if degree < 0:
+                raise ValueError("polynomial degree must be non-negative")
         self.kernel, self.degree, self.max_iter = kernel, degree, max_iter
         self.name = "svr" if kernel == "rbf" else f"svr_{kernel}"
-        if grid == "paper":      # C: 10..1000 in 5 geometric steps; eps: 0..0.06 step 0.02
+        if not isinstance(grid, str):
+            self.grid = list(grid)
+            if not self.grid:
+                raise ValueError("SVR grid must not be empty")
+        elif grid == "paper":    # C: 10..1000 in 5 geometric steps; eps: 0..0.06 step 0.02
             self.grid = [{"C": float(c), "epsilon": float(e)}
                          for c in np.geomspace(10, 1000, 5) for e in np.arange(0, 0.0601, 0.02)]
         elif grid == "medium":   # 6 of the paper's 20 points; used for the ablation runs
@@ -116,7 +144,7 @@ class KernelSVR:
         elif grid == "fast":
             self.grid = [{"C": float(c), "epsilon": 0.02} for c in (10.0, 100.0)]
         else:
-            self.grid = list(grid)
+            raise ValueError(f"unknown SVR grid {grid!r}")
 
     def session(self, Xtr, ytr, queries):
         return SVRSession(Xtr, ytr, queries, self.kernel, self.degree, self.max_iter)
@@ -131,6 +159,7 @@ class LocalRidgeSession:
     """
 
     def __init__(self, Xtr, ytr, queries, n_max):
+        Xtr, ytr, queries = _session_inputs(Xtr, ytr, queries)
         self.ytr = ytr
         self.Gtt = Xtr @ Xtr.T
         self.Gq, self.order = {}, {}
@@ -143,10 +172,10 @@ class LocalRidgeSession:
             self.order[k] = _backend.topk_neighbors_from_gram(G, sq_q, sq_t, kk)
 
     def predict(self, p, keys=None):
-        n, alpha = int(p["n_neighbors"]), p["alpha"]
+        n = min(index(p["n_neighbors"]), len(self.ytr))
         out = {}
-        for k in (keys or self.Gq):
-            out[k] = _backend.local_ridge_predict(self.Gtt, self.Gq[k], self.ytr, self.order[k], n, alpha)
+        for k in (self.Gq if keys is None else keys):
+            out[k] = _backend.local_ridge_predict(self.Gtt, self.Gq[k], self.ytr, self.order[k], n, p["alpha"])
         return out
 
 
@@ -155,7 +184,13 @@ class LocalRidge:
 
     def __init__(self, neighbors=range(10, 201, 10), alphas=np.arange(0.0, 1.0001, 0.05), alpha0=0.05,
                  val_subsample=300, seed=0, refit_pool=False):
-        self.neighbors, self.alphas, self.alpha0 = list(neighbors), [float(a) for a in alphas], alpha0
+        self.neighbors = [index(n) for n in neighbors]
+        self.alphas = [_backend.validate_alpha(a) for a in alphas]
+        self.alpha0 = _backend.validate_alpha(alpha0)
+        if not self.neighbors or min(self.neighbors) <= 0 or not self.alphas:
+            raise ValueError("LocalRidge requires positive neighbor counts and at least one alpha")
+        if val_subsample is not None and index(val_subsample) < 0:
+            raise ValueError("val_subsample must be non-negative")
         self.val_subsample, self.seed, self.refit_pool = val_subsample, seed, refit_pool
         self.grid = None           # tuned in two stages by the pipeline (n first, then alpha)
 
@@ -166,14 +201,19 @@ class LocalRidge:
 # --------------------------------------------------------------------------- small MLP head
 class MLPSession:
     def __init__(self, Xtr, ytr, queries, seed):
-        self.Xtr, self.ytr, self.queries, self.seed = Xtr, ytr, queries, seed
+        self.Xtr, self.ytr, self.queries = _session_inputs(Xtr, ytr, queries)
+        self.seed = seed
 
-    def predict(self, p):
+    def predict(self, p, keys=None):
         from sklearn.neural_network import MLPRegressor
-        m = MLPRegressor(hidden_layer_sizes=(512, 128, 128), learning_rate_init=1e-4, batch_size=32,
-                         early_stopping=True, validation_fraction=0.25, n_iter_no_change=5, max_iter=200,
+
+        early_stop = len(self.ytr) >= 5  # R² validation needs at least two rows
+        train_size = len(self.ytr) - int(np.ceil(0.25 * len(self.ytr))) if early_stop else len(self.ytr)
+        m = MLPRegressor(hidden_layer_sizes=(512, 128, 128), learning_rate_init=1e-4, batch_size=min(32, train_size),
+                         early_stopping=early_stop, validation_fraction=0.25, n_iter_no_change=5, max_iter=200,
                          random_state=self.seed).fit(self.Xtr, self.ytr)
-        return {k: m.predict(Xq) for k, Xq in self.queries.items()}
+        return {k: m.predict(self.queries[k]) if len(self.queries[k]) else np.empty(0)
+                for k in (self.queries if keys is None else keys)}
 
 
 class MLP:
@@ -192,7 +232,7 @@ class MLPSoftplusSession:
     """Paper Sec. IV A/C neural head: 512-128-128 with Softplus activations & AdamW."""
 
     def __init__(self, Xtr, ytr, queries, seed, max_epochs=200, batch_size=32, lr=1e-4, weight_decay=1e-4):
-        self.Xtr, self.ytr, self.queries = np.asarray(Xtr, np.float64), np.asarray(ytr, np.float64), queries
+        self.Xtr, self.ytr, self.queries = _session_inputs(Xtr, ytr, queries)
         self.seed, self.max_epochs, self.batch_size = seed, max_epochs, batch_size
         self.lr, self.weight_decay = lr, weight_decay
 
@@ -219,7 +259,7 @@ class MLPSoftplusSession:
                 h = z
         return h.ravel(), cache
 
-    def predict(self, p):
+    def predict(self, p, keys=None):
         rng = np.random.default_rng(self.seed)
         n, d = self.Xtr.shape
         perm = rng.permutation(n)
@@ -291,15 +331,19 @@ class MLPSoftplusSession:
                 if stale >= 5:
                     break
 
-        return {k: self._forward(np.asarray(Xq, np.float64), best_params)[0] for k, Xq in self.queries.items()}
+        return {k: self._forward(self.queries[k], best_params)[0]
+                for k in (self.queries if keys is None else keys)}
 
 
 class MLPSoftplus:
-    """Exact Paper Sec. IV A/C neural head (512-128-128, Softplus, AdamW, 3:1 early stop)."""
+    """NumPy neural head inspired by Sec. IV A/C (512-128-128, Softplus, AdamW, 3:1 early stop)."""
     name = "mlp_softplus"
 
     def __init__(self, seed=0, max_epochs=200):
-        self.seed, self.max_epochs, self.grid = seed, max_epochs, [{}]
+        self.max_epochs = index(max_epochs)
+        if self.max_epochs <= 0:
+            raise ValueError("max_epochs must be positive")
+        self.seed, self.grid = seed, [{}]
 
     def session(self, Xtr, ytr, queries):
         return MLPSoftplusSession(Xtr, ytr, queries, self.seed, max_epochs=self.max_epochs)

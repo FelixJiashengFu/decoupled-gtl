@@ -149,6 +149,9 @@ pub fn local_ridge_predict(
             n_neighbors, order_stride, n_tr
         ));
     }
+    if !alpha.is_finite() || alpha < 0.0 {
+        return Err("alpha must be finite and non-negative".to_string());
+    }
 
     let n = n_neighbors;
     let reg = alpha.max(1e-10);

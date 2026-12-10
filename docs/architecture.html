@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>dgtl · Decoupled GNN Transfer Learning Architecture</title>
+<link rel="icon" type="image/svg+xml" href="assets/logo.svg">
 <style>
 :root {
   --bg: #0b1322; --panel: #111d30; --panel2: #0d1727; --fg: #e6eef8; --muted: #8fa3bc; --line: #23364f;
@@ -43,8 +44,8 @@ button:hover { border-color: var(--teal); color: var(--teal); }
 .legend { display: flex; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 12px; font-size: 0.86rem; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .sw { width: 16px; height: 12px; border-radius: 3px; border: 1.5px solid; display: inline-block; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; min-width: 0; overflow-wrap: anywhere; }
 .card h2 { margin: 0 0 10px; font-size: 1.05rem; color: var(--blue); }
 table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 th, td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
@@ -59,7 +60,7 @@ code { font-family: var(--f-mono); font-size: 0.88em; background: var(--panel2);
   <header>
     <div>
       <h1 data-zh="dgtl · 解耦式 GNN 迁移学习与 Rust 加速架构" data-en="dgtl · Decoupled GNN Transfer Learning & Rust Architecture">dgtl · 解耦式 GNN 迁移学习与 Rust 加速架构</h1>
-      <p class="sub" data-zh="基于 PRX Intelligence 1, 023019 (2026) 的独立开源实现：冻结 OC20 GNN 特征提取、无泄漏外推划分、24 项数学校验，以及 PyO3/Rayon 原生加速内核（支持零依赖回退纯 NumPy）。" data-en="Clean-room implementation of PRX Intelligence 1, 023019 (2026): frozen OC20 GNN embeddings, leakage-free extrapolation splits, 24 math invariants, and PyO3/Rayon acceleration with pure-NumPy fallback.">基于 PRX Intelligence 1, 023019 (2026) 的独立开源实现：冻结 OC20 GNN 特征提取、无泄漏外推划分、24 项数学校验，以及 PyO3/Rayon 原生加速内核（支持零依赖回退纯 NumPy）。</p>
+      <p class="sub" data-zh="PRX Intelligence 1, 023019 (2026) 的独立实现。使用已发布的 OC20 GNN 嵌入做外推评估，支持逐折预处理与可选 PyO3/Rayon 内核。" data-en="Independent implementation of PRX Intelligence 1, 023019 (2026). Extrapolation evaluation uses released OC20 embeddings, fold-specific preprocessing, and optional PyO3/Rayon kernels.">PRX Intelligence 1, 023019 (2026) 的独立实现。使用已发布的 OC20 GNN 嵌入做外推评估，支持逐折预处理与可选 PyO3/Rayon 内核。</p>
     </div>
     <div class="controls">
       <button id="langBtn" type="button">EN / 中文</button>
@@ -74,37 +75,38 @@ code { font-family: var(--f-mono); font-size: 0.88em; background: var(--panel2);
       <div class="lbl"><code>0.881</code> vs <code>2.778 eV/atom</code> (CGCNN)</div>
     </div>
     <div class="kpi">
-      <div class="lbl" data-zh="消融最优发现 (AoI)" data-en="Ablation Discovery (AoI)">消融最优发现 (AoI)</div>
+      <div class="lbl" data-zh="AoI 双嵌入归档结果" data-en="AoI Two-Embedding Archive">AoI 双嵌入归档结果</div>
       <div class="val">0.209 / 0.578</div>
-      <div class="lbl"><code>SchNet + DimeNet++</code> (no CGCNN)</div>
+      <div class="lbl"><code>SchNet + DimeNet++</code> (all / outside RMSE)</div>
     </div>
     <div class="kpi">
-      <div class="lbl" data-zh="LocalRidge Rust 内核加速" data-en="LocalRidge Rust Kernel Speedup">LocalRidge Rust 内核加速</div>
+      <div class="lbl" data-zh="归档 LocalRidge 性能测试" data-en="Archived LocalRidge Speedups">归档 LocalRidge 性能测试</div>
       <div class="val">1,035× / 413×</div>
       <div class="lbl"><code>13.5 s → 13 ms</code> (kernel) · <code>232 s → 0.56 s</code> (CV)</div>
     </div>
     <div class="kpi">
-      <div class="lbl" data-zh="数值对等与数学校验" data-en="Math & Rust Parity Verified">数值对等与数学校验</div>
-      <div class="val">24 / 24</div>
-      <div class="lbl"><code>max |Rust − Python| ≤ 1.2e-12</code></div>
+      <div class="lbl" data-zh="性能测试数值对照" data-en="Benchmark Parity">性能测试数值对照</div>
+      <div class="val">1.24e-12</div>
+      <div class="lbl"><code>max |Rust − Python| on recorded inputs</code></div>
     </div>
   </div>
 
   <div class="well">
     <div class="legend">
-      <span><i class="sw" style="background:var(--amber-bg);border-color:var(--amber)"></i><span data-zh="CC BY 4.0 数据集与 OC20 权重" data-en="CC BY 4.0 Datasets & OC20 Weights">CC BY 4.0 数据集与 OC20 权重</span></span>
-      <span><i class="sw" style="background:var(--blue-bg);border-color:var(--blue)"></i><span data-zh="Python 无泄漏管线 (`dgtl`)" data-en="Leakage-Free Python Pipeline (`dgtl`)">Python 无泄漏管线 (`dgtl`)</span></span>
+      <span><i class="sw" style="background:var(--amber-bg);border-color:var(--amber)"></i><span data-zh="CC BY 4.0 CSV 与嵌入" data-en="CC BY 4.0 CSVs & Embeddings">CC BY 4.0 CSV 与嵌入</span></span>
+      <span><i class="sw" style="background:var(--blue-bg);border-color:var(--blue)"></i><span data-zh="Python 回归流程" data-en="Python Regression Pipeline">Python 回归流程</span></span>
       <span><i class="sw" style="background:var(--teal-bg);border-color:var(--teal)"></i><span data-zh="Rust (`dgtl_core` PyO3 + Rayon) 热点加速" data-en="Rust (`dgtl_core` PyO3 + Rayon) Hotspots">Rust (`dgtl_core` PyO3 + Rayon) 热点加速</span></span>
-      <span><i class="sw" style="background:var(--violet-bg);border-color:var(--violet)"></i><span data-zh="已复现 79 组产物与出版级图表" data-en="79 Reproduced Runs & Publication Figures">已复现 79 组产物与出版级图表</span></span>
+      <span><i class="sw" style="background:var(--violet-bg);border-color:var(--violet)"></i><span data-zh="归档 79 组实验与图表" data-en="79 Archived Runs & Figures">归档 79 组实验与图表</span></span>
+      <a href="RESEARCH.md" data-zh="研究来源与范围" data-en="Research sources and scope">研究来源与范围</a>
     </div>
     <object id="archObj" type="image/svg+xml" data="assets/architecture-pipeline.zh.svg" style="width:100%;max-width:1120px;display:block;margin:0 auto;"></object>
   </div>
 
   <div class="grid">
     <section class="card">
-      <h2 data-zh="论文正式版结果对照 (eV/atom)" data-en="Published vs. Reproduced Results (eV/atom)">论文正式版结果对照 (eV/atom)</h2>
+      <h2 data-zh="归档与论文 RMSE (eV/atom)" data-en="Archived and Published RMSE (eV/atom)">归档与论文 RMSE (eV/atom)</h2>
       <table>
-        <thead><tr><th data-zh="基准场景" data-en="Scenario">基准场景</th><th class="num">dgtl SVR</th><th class="num">Paper SVR</th><th class="num">E2E CGCNN</th></tr></thead>
+        <thead><tr><th data-zh="基准场景" data-en="Scenario">基准场景</th><th class="num">dgtl SVR</th><th class="num">Paper SVR</th><th class="num">Paper E2E CGCNN</th></tr></thead>
         <tbody>
           <tr><td>LIC Interpolation</td><td class="num">0.055</td><td class="num">0.055</td><td class="num">0.063</td></tr>
           <tr><td>LIC Structural (Host)</td><td class="num">0.112</td><td class="num">0.099</td><td class="num">0.120</td></tr>
@@ -117,7 +119,7 @@ code { font-family: var(--f-mono); font-size: 0.88em; background: var(--panel2);
     </section>
 
     <section class="card">
-      <h2 data-zh="Rust (`dgtl_core`) 实测加速比" data-en="Measured Rust (`dgtl_core`) Speedups">Rust (`dgtl_core`) 实测加速比</h2>
+      <h2 data-zh="Rust 合成工作负载归档" data-en="Archived Rust Synthetic Benchmarks">Rust 合成工作负载归档</h2>
       <table>
         <thead><tr><th data-zh="算子 / 管线" data-en="Kernel / Pipeline">算子 / 管线</th><th class="num">Python</th><th class="num">Rust</th><th class="num">Speedup</th></tr></thead>
         <tbody>
@@ -135,9 +137,10 @@ code { font-family: var(--f-mono); font-size: 0.88em; background: var(--panel2);
     <section class="card">
       <h2 data-zh="协议差异与论文精读勘误" data-en="Protocol Notes & Paper Errata">协议差异与论文精读勘误</h2>
       <ul style="margin:0;padding-left:1.2em;font-size:0.88rem;display:grid;gap:6px;">
-        <li data-zh="<b>CV 汇总差异（Jensen 不等式）</b>：上游 <code>dtl</code> 优化逐折加权平均 RMSE，<code>dgtl</code> 默认优化总体 OOF RMSE；现已新增 <code>--cv-agg fold_weighted</code> 精确对齐。" data-en="<b>CV Aggregation (Jensen's Inequality)</b>: Upstream minimizes fold-weighted RMSE while <code>dgtl</code> defaults to pooled OOF RMSE; pass <code>--cv-agg fold_weighted</code> to match upstream."><b>CV 汇总差异（Jensen 不等式）</b>：上游 <code>dtl</code> 优化逐折加权平均 RMSE，<code>dgtl</code> 默认优化总体 OOF RMSE；现已新增 <code>--cv-agg fold_weighted</code> 精确对齐。</li>
+        <li data-zh="<b>预处理</b>：当前默认 <code>fold</code> 用本折训练行拟合变换。<code>pool</code> 适用于历史的全池缩放协议。" data-en="<b>Preprocessing</b> uses fold-training rows by default. The <code>pool</code> option selects the historical full-pool protocol."><b>预处理</b>：当前默认 <code>fold</code> 用本折训练行拟合变换。<code>pool</code> 适用于历史的全池缩放协议。</li>
+        <li data-zh="<b>CV 汇总差异（Jensen 不等式）</b>：上游 <code>dtl</code> 优化逐折加权平均 RMSE，<code>dgtl</code> 默认优化总体 OOF RMSE；现已新增 <code>--cv-agg fold_weighted</code> 匹配上游的汇总公式。" data-en="<b>CV Aggregation (Jensen's Inequality)</b>: Upstream minimizes fold-weighted RMSE while <code>dgtl</code> defaults to pooled OOF RMSE; pass <code>--cv-agg fold_weighted</code> to match the upstream aggregation formula."><b>CV 汇总差异（Jensen 不等式）</b>：上游 <code>dtl</code> 优化逐折加权平均 RMSE，<code>dgtl</code> 默认优化总体 OOF RMSE；现已新增 <code>--cv-agg fold_weighted</code> 匹配上游的汇总公式。</li>
         <li data-zh="<b>LocalRidge 全池重拟合</b>：<code>--local-ridge-refit-pool</code> 启用论文 Sec. IV D 规定的全非测试池参考集预测。" data-en="<b>LocalRidge Full-Pool Refit</b>: Pass <code>--local-ridge-refit-pool</code> for the exact Paper Sec. IV D full-pool test reference set."><b>LocalRidge 全池重拟合</b>：<code>--local-ridge-refit-pool</code> 启用论文 Sec. IV D 规定的全非测试池参考集预测。</li>
-        <li data-zh="<b>Softplus MLP</b>：新增纯 NumPy 实现的 <code>mlp_softplus</code>（512-128-128 + Softplus + AdamW）。" data-en="<b>Softplus MLP</b>: Added pure-NumPy <code>mlp_softplus</code> matching the exact 512-128-128 Softplus + AdamW specification."><b>Softplus MLP</b>：新增纯 NumPy 实现的 <code>mlp_softplus</code>（512-128-128 + Softplus + AdamW）。</li>
+        <li data-zh="<b>Softplus MLP</b>：提供纯 NumPy 实现的 <code>mlp_softplus</code>（512-128-128 + Softplus + AdamW）。" data-en="<b>Softplus MLP</b>: <code>mlp_softplus</code> uses 512-128-128 layers, Softplus, and AdamW."><b>Softplus MLP</b>：提供纯 NumPy 实现的 <code>mlp_softplus</code>（512-128-128 + Softplus + AdamW）。</li>
         <li data-zh="<b>论文与 rev4 勘误</b>：Sec. IV D 误引 [33]（应为 Lee [34]）；Table II 误引 [21]（应为 Li [23]）；Fig. S22 费米能写为 1.270（表 S1 为 1.269 eV）。" data-en="<b>Paper & rev4 Errata</b>: Sec. IV D cites [33] instead of Lee [34]; Table II cites [21] instead of Li [23]; Fig. S22 states 1.270 eV vs 1.269 eV in Table S1."><b>论文与 rev4 勘误</b>：Sec. IV D 误引 [33]（应为 Lee [34]）；Table II 误引 [21]（应为 Li [23]）；Fig. S22 费米能写为 1.270（表 S1 为 1.269 eV）。</li>
       </ul>
     </section>
