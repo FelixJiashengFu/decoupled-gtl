@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Generate all bespoke SVG vector assets (docs/assets/) and 300-DPI Matplotlib figures
-(docs/figures/) strictly from `results/summary.json`, `results/runs/*.npz`, and
-`benchmarks/results.json`.
-"""
+"""Render the archive, its published reference values, and synthetic timings."""
 from __future__ import annotations
 
+import argparse
 import html
 import json
 import math
 from pathlib import Path
+import sys
 
 import matplotlib
 
@@ -17,11 +16,16 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-ASSETS = ROOT / "docs" / "assets"
-FIGS = ROOT / "docs" / "figures"
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))  # Preserve direct invocation from a checkout.
+
+from dgtl.experiments import PAPER, PAPER_BASELINES, _run_stem
+
 RUNS = ROOT / "results" / "runs"
 SUMMARY_PATH = ROOT / "results" / "summary.json"
 BENCH_PATH = ROOT / "benchmarks" / "results.json"
+AOI = "aoi/eform/temporal/svr"
+AOI_BASELINE = PAPER_BASELINES["aoi/eform/temporal"]["End-to-end CGCNN"]
 
 plt.rcParams.update(
     {
@@ -47,11 +51,11 @@ def _esc(s: str) -> str:
 
 
 def _load_npz(key: str):
-    stem = key.replace("/", "__").replace("<", "lt").replace(">", "gt")
-    return np.load(RUNS / f"{stem}.npz")
+    with np.load(RUNS / f"{_run_stem(key)}.npz", allow_pickle=False) as run:
+        return dict(run)
 
 
-def generate_logo_svg() -> None:
+def generate_logo_svg(assets: Path) -> None:
     # Extrapolation trajectory crossing training boundary band
     pts_ext = []
     for i in range(60):
@@ -137,14 +141,24 @@ def generate_logo_svg() -> None:
   <text x="512" y="838" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="74" font-weight="700" fill="#dbeafe" fill-opacity="0.88">DGTL</text>
 </svg>
 """
-    (ASSETS / "logo.svg").write_text(svg, encoding="utf-8")
+    (assets / "logo.svg").write_text(svg, encoding="utf-8")
 
 
 def _build_hero_svg(summary: dict, bench: dict, lang: str) -> str:
     is_zh = lang == "zh"
-    z_svr = _load_npz("aoi/eform/temporal/svr/all")
-    z_sd = _load_npz("aoi/eform/temporal/svr/schnet+dimenetpp")
-    z_mat = _load_npz("aoi/eform/temporal/svr/matminer")
+    svr = summary[f"{AOI}/all"]
+    two = summary[f"{AOI}/schnet+dimenetpp"]
+    matminer = summary[f"{AOI}/matminer"]
+    z_svr = _load_npz(f"{AOI}/all")
+    z_sd = _load_npz(f"{AOI}/schnet+dimenetpp")
+    z_mat = _load_npz(f"{AOI}/matminer")
+    aoi_rmse = svr["test_outside"]["rmse"]
+    paper_rmse = AOI_BASELINE["rmse_outside"]
+    aoi_change = 100 * (aoi_rmse / paper_rmse - 1)
+    aoi_values = f"{aoi_rmse:.3f} vs {paper_rmse:.3f}"
+    two_values = f"{two['test']['rmse']:.3f} / {two['test_outside']['rmse']:.3f}"
+    aoi_r = svr["diagnostic"]["pearson"]
+    lic_r = summary["lic/eform/target_group/ridge/all"]["diagnostic"]["pearson"]
 
     # Plot coordinate system inside left card: x=[94..672], y=[192..446]
     px0, px1 = 94.0, 672.0
@@ -152,17 +166,17 @@ def _build_hero_svg(summary: dict, bench: dict, lang: str) -> str:
     vmin, vmax = -1.3, 4.6
 
     def mx(val: float) -> float:
-        return px0 + (max(vmin, min(vmax, val)) - vmin) / (vmax - vmin) * (px1 - px0)
+        return px0 + (val - vmin) / (vmax - vmin) * (px1 - px0)
 
     def my(val: float) -> float:
-        return py0 - (max(vmin, min(vmax, val)) - vmin) / (vmax - vmin) * (py0 - py1)
+        return py0 - (val - vmin) / (vmax - vmin) * (py0 - py1)
 
-    # Training-range band [-1.09, 1.575]
-    bx0, bx1 = mx(-1.09), mx(1.575)
-    by_top = my(1.575)
+    train_lo, train_hi = svr["train_range"]
+    bx0, bx1 = mx(train_lo), mx(train_hi)
+    by_top = my(train_hi)
 
     # Binned median trend lines for 3GNN+SVR, SchNet+DimeNet++, Matminer+SVR
-    bins = np.linspace(-0.9, 4.2, 13)
+    bins = np.linspace(vmin, vmax, 13)
 
     def trend_path(y_true: np.ndarray, y_pred: np.ndarray) -> str:
         pts = []
@@ -179,17 +193,19 @@ def _build_hero_svg(summary: dict, bench: dict, lang: str) -> str:
     path_mat = trend_path(z_mat["y_test"], z_mat["pred_test"])
 
     # Stratified sample of test scatter dots (exact points from .npz)
-    order_svr = np.argsort(z_svr["y_test"])
-    pick_in = order_svr[z_svr["y_test"][order_svr] <= 1.575][::55]
-    pick_out = order_svr[z_svr["y_test"][order_svr] > 1.575][::6]
+    order_svr = np.argsort(z_svr["y_test"], kind="stable")
+    out_svr = (z_svr["y_test"][order_svr] < train_lo) | (z_svr["y_test"][order_svr] > train_hi)
+    pick_in = order_svr[~out_svr][::55]
+    pick_out = order_svr[out_svr][::6]
     picks = np.concatenate([pick_in, pick_out])
     dots_svg = []
     for idx in picks:
         cx, cy = mx(float(z_svr["y_test"][idx])), my(float(z_svr["pred_test"][idx]))
         dots_svg.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.6" fill="#67b7ff" fill-opacity="0.58"/>')
 
-    order_mat = np.argsort(z_mat["y_test"])
-    pick_mat_out = order_mat[z_mat["y_test"][order_mat] > 1.575][::14]
+    order_mat = np.argsort(z_mat["y_test"], kind="stable")
+    out_mat = (z_mat["y_test"][order_mat] < train_lo) | (z_mat["y_test"][order_mat] > train_hi)
+    pick_mat_out = order_mat[out_mat][::14]
     for idx in pick_mat_out:
         cx, cy = mx(float(z_mat["y_test"][idx])), my(float(z_mat["pred_test"][idx]))
         dots_svg.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="2.3" fill="#ff7675" fill-opacity="0.48"/>')
@@ -204,14 +220,15 @@ def _build_hero_svg(summary: dict, bench: dict, lang: str) -> str:
 
     # Bottom strip inside left card: LIC 4-scenario RMSE comparison
     lic_keys = [
-        ("random", "Random" if not is_zh else "随机内插", 0.063),
-        ("group", "Unseen Host" if not is_zh else "结构外推", 0.120),
-        ("target", "Out-of-Range" if not is_zh else "性质外推", 0.378),
-        ("target_group", "Coupled" if not is_zh else "耦合外推", 0.308),
+        ("random", "Random" if not is_zh else "随机内插"),
+        ("group", "Unseen Host" if not is_zh else "结构外推"),
+        ("target", "Out-of-Range" if not is_zh else "性质外推"),
+        ("target_group", "Coupled" if not is_zh else "耦合外推"),
     ]
     lic_svg = []
-    for i, (sk, lbl, e2e_v) in enumerate(lic_keys):
+    for i, (sk, lbl) in enumerate(lic_keys):
         svr_v = summary[f"lic/eform/{sk}/svr/all"]["test"]["rmse"]
+        e2e_v = PAPER_BASELINES[f"lic/eform/{sk}"]["End-to-end CGCNN"]["rmse"]
         bx = 58.0 + i * 158.0
         lic_svg.append(f'<rect x="{bx:.1f}" y="520" width="146" height="86" rx="10" fill="#0d1726" stroke="#22344c"/>')
         lic_svg.append(f'<text x="{bx+10:.1f}" y="539" font-size="11" font-weight="600" fill="#cbd5e1">{_esc(lbl)}</text>')
@@ -245,19 +262,20 @@ def _build_hero_svg(summary: dict, bench: dict, lang: str) -> str:
         bars_svg.append(f'<text x="1102" y="{yy+16:.1f}" text-anchor="end" font-size="11.5" font-weight="700" font-family="ui-monospace, Menlo, monospace" fill="{col}">{_esc(sp_txt)}</text>')
 
     # Right bottom card: 2x2 KPI tiles
+    bench_max_diff = max(x["max_diff"] for x in k_by_name.values())
     kpis = (
         [
-            ("AoI OOD Drop", "-68.3%", "0.881 vs 2.778 eV/atom"),
-            ("SchNet+DimeNet++", "0.209 / 0.578", "Beats 3GNN on AoI (CV too)"),
-            ("Error Diagnostic", "r = 0.82 / 0.94", "s_SVR (AoI) & s_Ridge (LIC)"),
-            ("Math & Parity", "24 / 24", "Rust vs NumPy < 1e-12"),
+            ("AoI Outside-Range RMSE", f"{aoi_change:.1f}%", f"{aoi_values} eV/atom"),
+            ("SchNet+DimeNet++", two_values, "AoI all / outside (eV/atom)"),
+            ("Absolute Error Correlation", f"r = {aoi_r:.2f} / {lic_r:.2f}", "SVR (AoI) & Ridge (LIC)"),
+            ("Benchmark Parity", f"{bench_max_diff:.2e}", "Largest Rust–NumPy difference"),
         ]
         if not is_zh
         else [
-            ("AoI 范围外降幅", "-68.3%", "0.881 vs 2.778 eV/atom"),
-            ("SchNet+DimeNet++", "0.209 / 0.578", "验证/测试集双双超越三拼"),
-            ("可靠性误差相关", "r = 0.82 / 0.94", "s_SVR (AoI) 与 s_Ridge (LIC)"),
-            ("数学与对等核验", "24 / 24", "Rust vs NumPy 误差 < 1e-12"),
+            ("AoI 范围外 RMSE", f"{aoi_change:.1f}%", f"{aoi_values} eV/atom"),
+            ("SchNet+DimeNet++", two_values, "AoI 全部 / 范围外 (eV/atom)"),
+            ("诊断与绝对误差相关", f"r = {aoi_r:.2f} / {lic_r:.2f}", "SVR (AoI) 与 Ridge (LIC)"),
+            ("性能测试数值对照", f"{bench_max_diff:.2e}", "Rust 与 NumPy 最大绝对差"),
         ]
     )
     kpi_svg = []
@@ -270,19 +288,20 @@ def _build_hero_svg(summary: dict, bench: dict, lang: str) -> str:
         kpi_svg.append(f'<text x="{kx+11:.1f}" y="{ky+46:.1f}" font-size="16" font-weight="700" font-family="ui-monospace, Menlo, monospace" fill="#58e6c1">{_esc(kv)}</text>')
         kpi_svg.append(f'<text x="{kx+11:.1f}" y="{ky+65:.1f}" font-size="9.5" fill="#7c93ad">{_esc(ks)}</text>')
 
-    t_badge = _esc("-68.3% OOD RMSE · 0.881 vs 2.778" if not is_zh else "范围外误差降 68.3% · 0.881 vs 2.778")
+    t_badge = _esc(f"{aoi_change:.1f}% outside RMSE · {aoi_values}" if not is_zh else f"范围外 RMSE {aoi_change:.1f}% · {aoi_values}")
     t_ltitle = _esc("AoI Temporal Extrapolation (MP18 -> MP21)" if not is_zh else "AoI 合金时间外推预测 (MP18 → MP21)")
-    t_lsub = _esc("Real MP21 test predictions (n = 5,539) extending past 1.575 eV/atom boundary" if not is_zh else "5,539 个 MP21 新增合金测试点跨越 1.575 eV/atom 训练上界")
+    t_lsub = _esc(f"Archived MP21 predictions · {svr['n_test']:,} rows, {svr['test_outside']['n']:,} outside range" if not is_zh else f"MP21 归档预测 · 共 {svr['n_test']:,} 条，范围外 {svr['test_outside']['n']:,} 条")
     t_xaxis = _esc("DFT Formation Energy (eV/atom)" if not is_zh else "DFT 形成能真值 (eV/atom)")
     t_yaxis = _esc("Predicted (eV/atom)" if not is_zh else "预测值 (eV/atom)")
     t_band = _esc("MP18 Train Range" if not is_zh else "MP18 训练范围")
     t_strip = _esc("LIC 4-Scenario Test RMSE (eV/atom): dgtl 3GNN+SVR vs Paper End-to-end CGCNN" if not is_zh else "LIC 四场景测试集 RMSE (eV/atom): dgtl 三模型+SVR 对比论文端到端 CGCNN")
     t_r1 = _esc("Rust (dgtl_core) Speedup vs NumPy" if not is_zh else "Rust (dgtl_core) 实测加速比")
-    t_r1sub = _esc("Log10 scale · 32-core Windows · benchmarks/results.json" if not is_zh else "对数坐标 · 32 核实测 · benchmarks/results.json")
-    t_r2 = _esc("Key Benchmarks & Verification" if not is_zh else "核心实测指标与验证")
+    t_r1sub = _esc("Log scale · archived Windows timings · synthetic data" if not is_zh else "对数坐标 · Windows 归档 · 合成数据")
+    t_r2 = _esc("Archived Results" if not is_zh else "归档结果")
 
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 660" role="img" aria-label="dgtl benchmark and physics showcase">
-  <title>decoupled-gtl Hero Showcase</title>
+  <title>Archived decoupled-gtl evaluation</title>
+  <desc>{_esc('Dots are sampled test predictions and curves show binned medians. The LIC paper CGCNN values are published references. Rust timings are synthetic.' if not is_zh else '散点抽样自测试预测，曲线为分箱中位数。LIC 的 CGCNN 值来自论文。Rust 用时来自合成数据。')}</desc>
   <defs>
     <linearGradient id="hbg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#14233c"/>
@@ -326,11 +345,11 @@ def _build_hero_svg(summary: dict, bench: dict, lang: str) -> str:
     <!-- Legend -->
     <g font-size="11" fill="#dbeafe">
       <line x1="56" y1="152" x2="76" y2="152" stroke="#58e6c1" stroke-width="3.2"/>
-      <text x="82" y="156">SchNet+DimeNet++ (0.578)</text>
+      <text x="82" y="156">SchNet+DimeNet++ ({two['test_outside']['rmse']:.3f})</text>
       <line x1="232" y1="152" x2="252" y2="152" stroke="#67b7ff" stroke-width="3"/>
-      <text x="258" y="156">3GNN+SVR (0.881)</text>
+      <text x="258" y="156">3GNN+SVR ({aoi_rmse:.3f})</text>
       <line x1="378" y1="152" x2="398" y2="152" stroke="#ff7675" stroke-width="2.8" stroke-dasharray="6 4"/>
-      <text x="404" y="156">Matminer+SVR (2.262)</text>
+      <text x="404" y="156">Matminer+SVR ({matminer['test_outside']['rmse']:.3f})</text>
       <line x1="548" y1="152" x2="568" y2="152" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4 4"/>
       <text x="574" y="156">Ideal y = x</text>
     </g>
@@ -372,11 +391,11 @@ def _build_hero_svg(summary: dict, bench: dict, lang: str) -> str:
 """
 
 
-def _build_arch_svg(lang: str) -> str:
+def _build_arch_svg(lang: str, assets: Path) -> None:
     is_zh = lang == "zh"
-    c1 = "1. 晶体输入与图构建" if is_zh else "1. Crystal Input & Graphs"
-    c2 = "2. 冻结预训练 GNN" if is_zh else "2. Frozen Pretrained GNNs"
-    c3 = "3. 无泄漏划分与缩放" if is_zh else "3. Leakage-Free Splits"
+    c1 = "1. 基准数据与可选提取" if is_zh else "1. Data & Optional Extraction"
+    c2 = "2. 基准的已发布特征" if is_zh else "2. Released Benchmark Features"
+    c3 = "3. 划分与预处理" if is_zh else "3. Partitions & Preprocessing"
     c4 = "4. 简单回归与可靠性诊断" if is_zh else "4. Regressors & Diagnostics"
     sub = "解耦迁移学习与 Rust (dgtl_core) 加速管线" if is_zh else "Decoupled Transfer Learning & Rust (dgtl_core) Acceleration Pipeline"
 
@@ -407,18 +426,18 @@ def _build_arch_svg(lang: str) -> str:
     <!-- Col 1 -->
     <rect x="32" y="84" width="220" height="92" rx="10" fill="#132238" stroke="#f6b93b" stroke-opacity="0.65"/>
     <text x="46" y="108" font-size="13" font-weight="700" fill="#f6b93b">LIC (9,024) · AoI (7,800)</text>
-    <text x="46" y="130" font-size="11" fill="#cbd5e1">{"CIF / dict 结构 + E_form / E_fermi" if is_zh else "CIF / dict + E_form / E_fermi"}</text>
+    <text x="46" y="130" font-size="11" fill="#cbd5e1">{"带行标识的 CSV 与 .npy" if is_zh else "CSV labels + row-aligned .npy"}</text>
     <text x="46" y="150" font-size="10.5" fill="#94a3b8">{"273 维 Matminer 基线" if is_zh else "273 Matminer baseline"}</text>
 
     <rect x="32" y="200" width="220" height="106" rx="10" fill="#132238" stroke="#58e6c1" stroke-opacity="0.7"/>
-    <text x="46" y="224" font-size="13" font-weight="700" fill="#58e6c1">dgtl.extract.graph</text>
-    <text x="46" y="246" font-size="11" fill="#cbd5e1">{"PBC 邻近图 (r ≤ 6 Å, k ≤ 50)" if is_zh else "PBC neighbor graph (r ≤ 6 Å, k ≤ 50)"}</text>
+    <text x="46" y="224" font-size="13" font-weight="700" fill="#58e6c1">{"可选 · dgtl.extract" if is_zh else "Optional · dgtl.extract"}</text>
+    <text x="46" y="246" font-size="11" fill="#cbd5e1">{"晶体图 + 权重 → 新特征" if is_zh else "Crystal graph + weights → features"}</text>
     <rect x="46" y="262" width="192" height="28" rx="6" fill="#0c1829" stroke="#58e6c1" stroke-opacity="0.45"/>
-    <text x="142" y="280" text-anchor="middle" font-size="10.5" font-weight="600" fill="#58e6c1">Rust build_triplets (5.1×)</text>
+    <text x="142" y="280" text-anchor="middle" font-size="10.5" font-weight="600" fill="#58e6c1">{"可选 Rust build_triplets" if is_zh else "Optional Rust build_triplets"}</text>
 
     <!-- Col 2 -->
     <rect x="292" y="84" width="236" height="222" rx="10" fill="#132238" stroke="#67b7ff" stroke-opacity="0.65"/>
-    <text x="308" y="108" font-size="13" font-weight="700" fill="#67b7ff">OC20 Pretrained S2EF</text>
+    <text x="308" y="108" font-size="13" font-weight="700" fill="#67b7ff">{"OC20 S2EF 已发布嵌入" if is_zh else "Released OC20 S2EF Embeddings"}</text>
     <rect x="308" y="122" width="204" height="36" rx="7" fill="#0d1727" stroke="#284060"/>
     <text x="320" y="144" font-size="11.5" fill="#e2e8f0">CGCNN (3 conv) → 512-D</text>
     <rect x="308" y="166" width="204" height="36" rx="7" fill="#0d1727" stroke="#284060"/>
@@ -434,8 +453,8 @@ def _build_arch_svg(lang: str) -> str:
     <text x="588" y="132" font-size="11" fill="#cbd5e1">random · group · target</text>
     <text x="588" y="150" font-size="11" fill="#cbd5e1">target_group · temporal · nelem</text>
     <line x1="588" y1="164" x2="784" y2="164" stroke="#243750"/>
-    <text x="588" y="186" font-size="11.5" font-weight="600" fill="#e2e8f0">{"仅非测试池拟合缩放" if is_zh else "Pool-Only Scaling &amp; CV"}</text>
-    <text x="588" y="206" font-size="10.5" fill="#94a3b8">MinMax(X_pool), z = (y−μ)/σ</text>
+    <text x="588" y="186" font-size="11.5" font-weight="600" fill="#e2e8f0">{"逐折训练行拟合变换（默认）" if is_zh else "Fit transforms per fold (default)"}</text>
+    <text x="588" y="206" font-size="10.5" fill="#94a3b8">{"全池预处理用于历史协议" if is_zh else "Pool preprocessing for archive"}</text>
     <text x="588" y="226" font-size="10.5" fill="#94a3b8">{"分组场景强制分组交叉验证" if is_zh else "Grouped 4-fold CV when grouped"}</text>
     <text x="588" y="246" font-size="10.5" fill="#94a3b8">cv_agg: pooled | fold_weighted</text>
     <text x="588" y="268" font-size="10.5" fill="#58e6c1">{"四折集成 / 全池重拟合" if is_zh else "4-Fold Ensemble / Pool Refit"}</text>
@@ -445,20 +464,19 @@ def _build_arch_svg(lang: str) -> str:
     <text x="858" y="108" font-size="13" font-weight="700" fill="#58e6c1">{"第二阶段回归与 Rust 内核" if is_zh else "Stage 2 + Rust (dgtl_core)"}</text>
     <rect x="858" y="122" width="214" height="44" rx="7" fill="#0d1727" stroke="#58e6c1" stroke-opacity="0.45"/>
     <text x="868" y="140" font-size="11" font-weight="600" fill="#e2e8f0">RBF / Linear / Poly SVR</text>
-    <text x="868" y="156" font-size="10" fill="#58e6c1">Rust fused_rbf + K_max (10.5×)</text>
+    <text x="868" y="156" font-size="10" fill="#58e6c1">Rust fused_rbf + K_max</text>
     <rect x="858" y="174" width="214" height="44" rx="7" fill="#0d1727" stroke="#58e6c1" stroke-opacity="0.45"/>
     <text x="868" y="192" font-size="11" font-weight="600" fill="#e2e8f0">Exact Ridge (201 α)</text>
-    <text x="868" y="208" font-size="10" fill="#58e6c1">Rust path + diag (13.4× / 16.0×)</text>
+    <text x="868" y="208" font-size="10" fill="#58e6c1">Rust path + max feature contribution</text>
     <rect x="858" y="226" width="214" height="44" rx="7" fill="#0d1727" stroke="#58e6c1" stroke-opacity="0.45"/>
     <text x="868" y="244" font-size="11" font-weight="600" fill="#e2e8f0">LocalRidge (Lee 2025)</text>
-    <text x="868" y="260" font-size="10" fill="#58e6c1">Rust Cholesky (1,035× kernel)</text>
+    <text x="868" y="260" font-size="10" fill="#58e6c1">Rust Cholesky</text>
     <rect x="858" y="278" width="214" height="36" rx="7" fill="#0d1727" stroke="#284060"/>
     <text x="868" y="300" font-size="11" fill="#cbd5e1">Softplus MLP (512-128-128)</text>
-    <text x="858" y="336" font-size="10.5" font-weight="600" fill="#f6b93b">{"诊断: 1−K_max (0.82) · max|xw| (0.94)" if is_zh else "Diag: 1−K_max (0.82) · max|xw| (0.94)"}</text>
-    <text x="858" y="354" font-size="10" fill="#94a3b8">{"所有内核支持 DGTL_DISABLE_RUST 回退" if is_zh else "Zero-Rust fallback everywhere"}</text>
+    <text x="858" y="336" font-size="10.5" font-weight="600" fill="#f6b93b">{"诊断 1−K_max · max|xw|" if is_zh else "Diagnostics 1−K_max · max|xw|"}</text>
+    <text x="858" y="354" font-size="10" fill="#94a3b8">{"DGTL_DISABLE_RUST=1 回退" if is_zh else "DGTL_DISABLE_RUST=1 fallback"}</text>
 
     <!-- Arrows -->
-    <line x1="252" y1="253" x2="288" y2="253" stroke="#58e6c1" stroke-width="2.2" marker-end="url(#arr)"/>
     <line x1="252" y1="130" x2="288" y2="130" stroke="#67b7ff" stroke-width="2.2" marker-end="url(#arrb)"/>
     <line x1="528" y1="195" x2="568" y2="195" stroke="#58e6c1" stroke-width="2.2" marker-end="url(#arr)"/>
     <line x1="800" y1="195" x2="838" y2="195" stroke="#58e6c1" stroke-width="2.2" marker-end="url(#arr)"/>
@@ -466,10 +484,10 @@ def _build_arch_svg(lang: str) -> str:
 </svg>
 """
     fname = "architecture-pipeline.zh.svg" if is_zh else "architecture-pipeline.svg"
-    (ASSETS / fname).write_text(svg, encoding="utf-8")
+    (assets / fname).write_text(svg, encoding="utf-8")
 
 
-def fig1_extrapolation(summary: dict) -> None:
+def fig1_extrapolation(summary: dict, figures: Path) -> None:
     fig, axes = plt.subplots(2, 3, figsize=(15.2, 9.4))
     lic_specs = [
         ("lic/eform/random/svr/all", "(a) LIC Interpolation (Random)"),
@@ -482,8 +500,8 @@ def fig1_extrapolation(summary: dict) -> None:
         z = _load_npz(key)
         yo, po, yt, pt = z["y_oof"], z["pred_oof"], z["y_test"], z["pred_test"]
         rng = d["train_range"]
-        lo = min(yo.min(), yt.min(), pt.min())
-        hi = max(yo.max(), yt.max(), pt.max())
+        lo = min(yo.min(), po.min(), yt.min(), pt.min())
+        hi = max(yo.max(), po.max(), yt.max(), pt.max())
         pad = 0.05 * (hi - lo)
         ax.axvspan(rng[0], rng[1], color="#e2e8f0", alpha=0.55, zorder=0, label="Train target range")
         ax.plot([lo - pad, hi + pad], [lo - pad, hi + pad], "--", color="#64748b", lw=1.0, zorder=1)
@@ -515,9 +533,14 @@ def fig1_extrapolation(summary: dict) -> None:
     ax_e.axvspan(rng_a[0], rng_a[1], color="#e2e8f0", alpha=0.6, zorder=0)
     ax_e.axvline(rng_a[1], color="#475569", ls=":", lw=1.1)
     ax_e.plot([-1.4, 4.7], [-1.4, 4.7], "--", color="#64748b", lw=1.0)
-    ax_e.scatter(z_mat["y_test"], z_mat["pred_test"], s=6, color="#ef4444", alpha=0.22, lw=0, rasterized=True, label="Matminer+SVR (OOD 2.262)")
-    ax_e.scatter(z_svr["y_test"], z_svr["pred_test"], s=6, color="#2563eb", alpha=0.30, lw=0, rasterized=True, label="3GNN+SVR (OOD 0.881)")
-    ax_e.scatter(z_sd["y_test"], z_sd["pred_test"], s=6, color="#0d9488", alpha=0.36, lw=0, rasterized=True, label="SchNet+DimeNet++ (OOD 0.578)")
+    for feat, run, label, color, alpha in [
+        ("matminer", z_mat, "Matminer+SVR", "#ef4444", 0.22),
+        ("all", z_svr, "3GNN+SVR", "#2563eb", 0.30),
+        ("schnet+dimenetpp", z_sd, "SchNet+DimeNet++", "#0d9488", 0.36),
+    ]:
+        outside = summary[f"{AOI}/{feat}"]["test_outside"]["rmse"]
+        ax_e.scatter(run["y_test"], run["pred_test"], s=6, color=color, alpha=alpha,
+                     lw=0, rasterized=True, label=f"{label} (outside {outside:.3f})")
     ax_e.set_xlim(-1.4, 4.7)
     ax_e.set_ylim(-1.4, 4.7)
     ax_e.set_aspect("equal")
@@ -534,19 +557,19 @@ def fig1_extrapolation(summary: dict) -> None:
         summary["aoi/eform/temporal/ridge/all"]["test_inside"]["rmse"],
         summary["aoi/eform/temporal/svr/all"]["test_inside"]["rmse"],
         summary["aoi/eform/temporal/svr/matminer"]["test_inside"]["rmse"],
-        0.332,
+        AOI_BASELINE["rmse_inside"],
     ]
     outside_v = [
         summary["aoi/eform/temporal/svr/schnet+dimenetpp"]["test_outside"]["rmse"],
         summary["aoi/eform/temporal/ridge/all"]["test_outside"]["rmse"],
         summary["aoi/eform/temporal/svr/all"]["test_outside"]["rmse"],
         summary["aoi/eform/temporal/svr/matminer"]["test_outside"]["rmse"],
-        2.778,
+        AOI_BASELINE["rmse_outside"],
     ]
     x = np.arange(len(models))
     w = 0.36
-    b1 = ax_f.bar(x - w / 2, inside_v, w, color="#3b82f6", label="Inside train range (≤1.575)")
-    b2 = ax_f.bar(x + w / 2, outside_v, w, color="#ea580c", label="Outside train range (>1.575)")
+    b1 = ax_f.bar(x - w / 2, inside_v, w, color="#3b82f6", label="True target inside pool range")
+    b2 = ax_f.bar(x + w / 2, outside_v, w, color="#ea580c", label="True target outside pool range")
     for rect in list(b1) + list(b2):
         h = rect.get_height()
         ax_f.text(rect.get_x() + rect.get_width() / 2, h + 0.05, f"{h:.3f}", ha="center", va="bottom", fontsize=7.8, fontweight="bold")
@@ -559,11 +582,11 @@ def fig1_extrapolation(summary: dict) -> None:
 
     fig.suptitle("Decoupled Transfer Learning Across Four LIC Scenarios and MP18→MP21 Temporal Extrapolation", fontsize=13.5, fontweight="bold", y=0.99)
     fig.tight_layout(rect=(0, 0, 1, 0.965))
-    fig.savefig(FIGS / "fig1_extrapolation_scenarios.png")
+    fig.savefig(figures / "fig1_extrapolation_scenarios.png")
     plt.close(fig)
 
 
-def fig2_ablations(summary: dict) -> None:
+def fig2_ablations(summary: dict, figures: Path) -> None:
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.0, 6.2), gridspec_kw={"width_ratios": [1.15, 1.0]})
 
     # (a) 7 GNN feature combinations heatmap
@@ -622,20 +645,18 @@ def fig2_ablations(summary: dict) -> None:
         dx, dy = offsets[r]
         ax2.annotate(f"{lbl}\n(slope={slp:.2f})", (x_lic, y_aoi), xytext=(dx, dy), textcoords="offset points", fontsize=8.4, color="#1e293b", fontweight="bold")
 
-    ax2.axvspan(0.15, 0.32, color="#ccfbf1", alpha=0.45, zorder=0, label="Host-shift stable region")
     ax2.set_xlim(0.15, 0.85)
     ax2.set_ylim(0.50, 1.08)
     ax2.set_xlabel("LIC Coupled Extrap. RMSE (Host + Target, eV/atom)", fontsize=9.8)
     ax2.set_ylabel("AoI Temporal Outside-Range RMSE (eV/atom)", fontsize=9.8)
-    ax2.set_title("(b) Regressor Trade-off: Unseen Host Stability vs AoI OOD Slope", fontsize=11, fontweight="bold", loc="left")
-    ax2.text(0.17, 0.525, "Optimal zone:\nLow host-shift error +\nlow AoI OOD error", fontsize=8.5, color="#0f766e", fontweight="bold")
+    ax2.set_title("(b) Regressor RMSE on Two Holdouts", fontsize=11, fontweight="bold", loc="left")
 
     fig.tight_layout()
-    fig.savefig(FIGS / "fig2_ablations_and_kernels.png")
+    fig.savefig(figures / "fig2_ablations_and_kernels.png")
     plt.close(fig)
 
 
-def fig3_diagnostics(summary: dict) -> None:
+def fig3_diagnostics(summary: dict, figures: Path) -> None:
     fig, axes = plt.subplots(2, 2, figsize=(14.2, 10.4))
 
     # (a) AoI SVR dissimilarity diagnostic
@@ -645,10 +666,10 @@ def fig3_diagnostics(summary: dict) -> None:
     err_a = np.abs(z_a["pred_test"] - z_a["y_test"])
     out_a = (z_a["y_test"] < d_a["train_range"][0]) | (z_a["y_test"] > d_a["train_range"][1])
     ax.scatter(z_a["diag_score"][~out_a], err_a[~out_a], s=7, color="#3b82f6", alpha=0.25, lw=0, rasterized=True, label="Inside range")
-    ax.scatter(z_a["diag_score"][out_a], err_a[out_a], s=10, color="#ea580c", alpha=0.55, lw=0, rasterized=True, label="Outside range (>1.575)")
+    ax.scatter(z_a["diag_score"][out_a], err_a[out_a], s=10, color="#ea580c", alpha=0.55, lw=0, rasterized=True, label="Outside range")
     ax.set_xlabel("RBF Dissimilarity Score $s_{\\mathrm{SVR}}(x) = 1 - K_{\\max}(x)$", fontsize=9.5)
     ax.set_ylabel("Absolute Prediction Error (eV/atom)", fontsize=9.5)
-    ax.set_title("(a) AoI SVR Reliability Diagnostic (Pearson $r = 0.822$)", fontsize=11, fontweight="bold", loc="left")
+    ax.set_title(f"(a) AoI SVR Diagnostic (Pearson $r = {d_a['diagnostic']['pearson']:.3f}$)", fontsize=11, fontweight="bold", loc="left")
     ax.legend(loc="upper left", frameon=True, fontsize=8.5, markerscale=2.0)
 
     # (b) LIC Coupled Ridge diagnostic
@@ -685,14 +706,14 @@ def fig3_diagnostics(summary: dict) -> None:
     ax.set_xticklabels([lbl for _, lbl in sweep_keys], fontsize=7.8)
     ax.set_ylim(0, 1.18)
     ax_r = ax.twinx()
-    ax_r.plot(xs, slopes, "o-", color="#dc2626", lw=2.0, ms=6, label="OOD Slope")
+    ax_r.plot(xs, slopes, "o", color="#dc2626", ms=6, label="Outside-range slope")
     ax_r.set_ylabel("OOD Extrapolation Slope", fontsize=9.5, color="#dc2626")
     ax_r.set_ylim(0.0, 1.12)
     ax_r.grid(False)
     h1, l1 = ax.get_legend_handles_labels()
     h2, l2 = ax_r.get_legend_handles_labels()
     ax.legend(h1 + h2, l1 + l2, loc="upper left", frameon=True, fontsize=8.2)
-    ax.set_title("(c) Threshold Choice Sweep: Narrower Training Range vs OOD Slope", fontsize=11, fontweight="bold", loc="left")
+    ax.set_title("(c) Threshold Sensitivity Across Held-out Cohorts", fontsize=11, fontweight="bold", loc="left")
 
     # (d) Fermi energy 4-scenario generalization (Table S1 & dgtl runs)
     ax = axes[1, 1]
@@ -700,27 +721,27 @@ def fig3_diagnostics(summary: dict) -> None:
     scen_lbls = ["Interpolation\n(Random)", "Structural\n(Host)", "Property\n(q05/q95)", "Coupled\n(q01/q99)"]
     dgtl_svr = [summary[f"lic/efermi/{s}/svr/all"]["test"]["rmse"] for s in scens]
     dgtl_rdg = [summary[f"lic/efermi/{s}/ridge/all"]["test"]["rmse"] for s in scens]
-    paper_svr = [0.352, 0.502, 1.269, 1.200]
-    paper_cgcnn = [0.381, 0.613, 1.517, 1.330]
+    paper_svr = [PAPER[f"lic/efermi/{s}/svr/all"]["rmse"] for s in scens]
+    paper_cgcnn = [PAPER_BASELINES[f"lic/efermi/{s}"]["End-to-end CGCNN"]["rmse"] for s in scens]
     x4 = np.arange(4)
     w4 = 0.20
-    ax.bar(x4 - 1.5 * w4, dgtl_svr, w4, color="#0d9488", label="dgtl 3GNN+SVR (quantile cuts)")
-    ax.bar(x4 - 0.5 * w4, dgtl_rdg, w4, color="#2563eb", label="dgtl 3GNN+Ridge (quantile cuts)")
+    ax.bar(x4 - 1.5 * w4, dgtl_svr, w4, color="#0d9488", label="Archived dgtl 3GNN+SVR")
+    ax.bar(x4 - 0.5 * w4, dgtl_rdg, w4, color="#2563eb", label="Archived dgtl 3GNN+Ridge")
     ax.bar(x4 + 0.5 * w4, paper_svr, w4, color="#64748b", label="Paper 3GNN+SVR (Table S1)")
     ax.bar(x4 + 1.5 * w4, paper_cgcnn, w4, color="#ef4444", label="Paper E2E CGCNN (Table S1)")
     ax.set_xticks(x4)
     ax.set_xticklabels(scen_lbls, fontsize=8.8)
     ax.set_ylabel("Fermi Energy Test RMSE (eV)", fontsize=9.5)
     ax.set_ylim(0, 1.80)
-    ax.set_title("(d) Generalization Beyond Formation Energy: LIC Fermi Energy", fontsize=11, fontweight="bold", loc="left")
+    ax.set_title("(d) LIC Fermi Energy (Local Splits and Published References)", fontsize=11, fontweight="bold", loc="left")
     ax.legend(loc="upper left", frameon=True, fontsize=8.0)
 
     fig.tight_layout()
-    fig.savefig(FIGS / "fig3_diagnostics_and_thresholds.png")
+    fig.savefig(figures / "fig3_diagnostics_and_thresholds.png")
     plt.close(fig)
 
 
-def fig4_rust_benchmarks(bench: dict) -> None:
+def fig4_rust_benchmarks(bench: dict, figures: Path) -> None:
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.6, 5.8), gridspec_kw={"width_ratios": [1.3, 1.0]})
 
     items = bench["kernels"] + bench["end_to_end"]
@@ -758,7 +779,8 @@ def fig4_rust_benchmarks(bench: dict) -> None:
     ax1.set_xlim(0.5, 6500.0)
     for yp, item in zip(y_pos, ordered):
         sp = item["speedup"]
-        sp_txt = f"{sp:,.1f}× ({item['python_ms']:.0f}→{item['rust_ms']:.1f} ms)" if item["python_ms"] >= 50 else f"{sp:.1f}× ({item['python_ms']:.1f}→{item['rust_ms']:.1f} ms)"
+        precision = 2 if sp < 2 else 1
+        sp_txt = f"{sp:,.{precision}f}× ({item['python_ms']:,.1f}→{item['rust_ms']:,.1f} ms)"
         ax1.text(sp * 1.12, yp, sp_txt, va="center", ha="left", fontsize=8.4, fontweight="bold", color="#0f172a")
     ax1.set_yticks(y_pos)
     ax1.set_yticklabels(labels, fontsize=8.5)
@@ -771,39 +793,42 @@ def fig4_rust_benchmarks(bench: dict) -> None:
     bar_cols = ["#0d9488" if ex else "#2563eb" for ex in exact_flags]
     ax2.barh(y_pos, diffs, height=0.62, color=bar_cols)
     ax2.set_xscale("log")
-    ax2.axvline(1e-11, color="#dc2626", ls="--", lw=1.2, label="Strict parity guard (1e-11)")
     ax2.set_xlim(3e-17, 2e-10)
     for yp, d, ex in zip(y_pos, diffs, exact_flags):
-        lbl = "0.00 (bit-exact)" if ex else f"{d:.2e}"
+        lbl = "0 (shown at floor)" if ex else f"{d:.2e}"
         ax2.text(d * 1.25, yp, lbl, va="center", ha="left", fontsize=8.3, color="#0f172a")
     ax2.set_yticks(y_pos)
     ax2.set_yticklabels([l.split("\n")[0] for l in labels], fontsize=8.3)
     ax2.set_xlabel("Max |Rust − Python| Residual (log10 scale)", fontsize=9.5)
     ax2.set_title("(b) Numerical Parity Against Pure Python / NumPy", fontsize=11, fontweight="bold", loc="left")
-    ax2.legend(loc="lower right", frameon=True, fontsize=8.5)
 
     fig.tight_layout()
-    fig.savefig(FIGS / "fig4_rust_benchmarks_and_parity.png")
+    fig.savefig(figures / "fig4_rust_benchmarks_and_parity.png")
     plt.close(fig)
 
 
 def main():
-    ASSETS.mkdir(parents=True, exist_ok=True)
-    FIGS.mkdir(parents=True, exist_ok=True)
-    summary = json.loads(SUMMARY_PATH.read_text())
-    bench = json.loads(BENCH_PATH.read_text())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "docs",
+                        help="parent directory of assets/ and figures/ (default: docs)")
+    out = parser.parse_args().output_dir
+    assets, figures = out / "assets", out / "figures"
+    assets.mkdir(parents=True, exist_ok=True)
+    figures.mkdir(parents=True, exist_ok=True)
+    summary = json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
+    bench = json.loads(BENCH_PATH.read_text(encoding="utf-8"))
 
-    generate_logo_svg()
-    (ASSETS / "hero-showcase.svg").write_text(_build_hero_svg(summary, bench, "en"), encoding="utf-8")
-    (ASSETS / "hero-showcase.zh.svg").write_text(_build_hero_svg(summary, bench, "zh"), encoding="utf-8")
-    _build_arch_svg("en")
-    _build_arch_svg("zh")
+    generate_logo_svg(assets)
+    for lang, suffix in (("en", ""), ("zh", ".zh")):
+        svg = _build_hero_svg(summary, bench, lang)
+        (assets / f"hero-showcase{suffix}.svg").write_text(svg, encoding="utf-8")
+        _build_arch_svg(lang, assets)
 
-    fig1_extrapolation(summary)
-    fig2_ablations(summary)
-    fig3_diagnostics(summary)
-    fig4_rust_benchmarks(bench)
-    print("Generated 5 SVGs under docs/assets/ and 4 PNGs under docs/figures/.")
+    fig1_extrapolation(summary, figures)
+    fig2_ablations(summary, figures)
+    fig3_diagnostics(summary, figures)
+    fig4_rust_benchmarks(bench, figures)
+    print(f"Generated 5 SVGs under {assets} and 4 PNGs under {figures}.")
 
 
 if __name__ == "__main__":

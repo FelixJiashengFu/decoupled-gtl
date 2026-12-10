@@ -1,6 +1,6 @@
 # 数学与物理原理专著（`decoupled-gtl`）
 
-> **摘要**：本专著从第一性原理出发，系统推导 `dgtl` 及其 Rust 加速引擎（`dgtl_core`）中的晶体图几何表示、无泄漏交叉验证划分、Jensen 不等式、精确 Ridge 谱正则路径、RBF/线性/多项式核 SVR 的外推渐近性、双中心化局部 Ridge 的 Cholesky 正定性定理、数值稳定 Softplus 神经网络以及 Sec. IV E 可靠性诊断。全文结论对照 Sugiura & Mizoguchi（*PRX Intelligence* **1**, 023019, 2026），并由 [`scripts/verify_math.py`](../scripts/verify_math.py) 逐项完成 24 项独立数值核验。
+> **摘要**：本专著从第一性原理出发，系统推导 `dgtl` 及其 Rust 加速引擎（`dgtl_core`）中的晶体图几何表示、评估划分与预处理、Jensen 不等式、精确 Ridge 谱正则路径、RBF/线性/多项式核 SVR 的外推渐近性、双中心化局部 Ridge 的 Cholesky 正定性定理、数值稳定 Softplus 神经网络以及 Sec. IV E 可靠性诊断。全文结论对照 Sugiura & Mizoguchi（*PRX Intelligence* **1**, 023019, 2026），，其中若干恒等式与归档结果由 [`scripts/verify_math.py`](../scripts/verify_math.py) 核验。
 
 **阅读导航**: [English README](../README.md) · [简体中文 README](../README.zh-CN.md) · [English Math Monograph](MATH_AND_PHYSICS.md) · [系统架构与源码审计](ARCHITECTURE.md)
 
@@ -10,7 +10,7 @@
 
 1. [为什么端到端 GNN 在外推时会崩塌，而解耦迁移学习能够外推？](#1-为什么端到端-gnn-在外推时会崩塌而解耦迁移学习能够外推)
 2. [冻结的 OC20 预训练晶体图表示与等变不变量](#2-冻结的-oc20-预训练晶体图表示与等变不变量)
-3. [无泄漏评测几何与交叉验证中的 Jensen 不等式](#3-无泄漏评测几何与交叉验证中的-jensen-不等式)
+3. [评估划分与交叉验证中的 Jensen 不等式](#3-评估划分与交叉验证中的-jensen-不等式)
 4. [基于原问题/对偶特征分解的精确 Ridge 正则化路径](#4-基于原问题对偶特征分解的精确-ridge-正则化路径)
 5. [核 SVR 与 RKHS 外推渐近行为分析](#5-核-svr-与-rkhs-外推渐近行为分析)
 6. [相似度局部 Ridge 与双中心化 Gram 矩阵 Cholesky 定理](#6-相似度局部-ridge-与双中心化-gram-矩阵-cholesky-定理)
@@ -32,7 +32,7 @@
 \mathcal{L}\big(f_\psi(\phi_\theta(\mathcal{C}_i)),\, y_i\big).
 ```
 
-由于 $`\theta`$ 与 $`\psi`$ 同步更新，编码器学到的原子几何特征会紧密耦合到下游目标值分布区间 $`[y_{\min}, y_{\max}]`$。当遇到越界样本 $`y(\mathcal{C}^*) > y_{\max}`$ 或未见过的新宿主结构时，端到端微调后的表示流形发生收缩，预测值整体塌缩回训练集区间内部（论文表 II 显示端到端 CGCNN 在 AoI 时间外推区域的 RMSE 高达 $`2.778\text{ eV/atom}`$）。
+论文在所测端到端模型上观察到范围压缩。AoI 时间划分中，端到端 CGCNN 的范围外 RMSE 为 $`2.778\text{ eV/atom}`$。联合优化目标标明编码器会受到下游标签影响，预测范围如何变化仍取决于模型和样本。 [论文表 II](https://doi.org/10.1103/pbrg-x848)
 
 **解耦式迁移学习（Decoupled Transfer Learning）** 彻底切断“结构表示学习”与“目标值分布拟合”之间的梯度耦合：先用冻结的 OC20 预训练 GNN 提取通用结构向量 $`\mathbf{x}(\mathcal{C}) = [\phi_1(\mathcal{C});\, \phi_2(\mathcal{C});\, \phi_3(\mathcal{C})] \in \mathbb{R}^{2304}`$，再在其上训练轻量级第二阶段回归器 $`g_{\hat{\beta}}`$：
 
@@ -40,7 +40,7 @@
 \hat{y}(\mathcal{C}) = \mu_{\mathrm{pool}} + \sigma_{\mathrm{pool}}\, g_{\hat{\beta}}\!\big(\mathcal{S}_{\mathrm{pool}}(\mathbf{x}(\mathcal{C}))\big),
 ```
 
-其中归一化器 $`\mathcal{S}_{\mathrm{pool}}`$ 与标准化统计量 $`(\mu_{\mathrm{pool}}, \sigma_{\mathrm{pool}})`$ **严格只从非测试集训练池估计**。
+这是历史全池预处理下单个回归模型的表达式。当前默认逐折拟合变换，用该折训练子集统计量替换下标 $`\mathrm{pool}`$，再在原始量纲汇总各模型的测试预测。
 
 ---
 
@@ -69,11 +69,11 @@ d_{ji} = \lVert \mathbf{v}_{j\to i} \rVert_2 \in (10^{-8},\, 6.0\,\text{\AA}].
 | **DimeNet++** | 方向角球贝塞尔消息传递 | 有向边 $`\mathbf{e}_{ji}`$ + 无回溯三元组角 $`\theta_{kji}`$ | 嵌入块 + 3 交互块（$`4\times 192`$） | $`768`$ |
 | **三模型拼接** | 配位 + 径向 + 角度互补空间 | 原子均值池化后拼接 | 冻结预训练特征 | $`2304`$ |
 
-**命题 2.1（欧氏刚体不变性与超胞不变性）**：由于距离 $`d_{ji}`$、角度 $`\theta_{kji}`$ 以及全晶体原子平均池化 $`\frac{1}{N}\sum_{i=1}^N \mathbf{h}_i`$ 仅依赖于相对几何与化学种类，任一冻结特征 $`\phi_m(\mathcal{C})`$ 均严格满足 $`SE(3)`$ 刚体旋转平移不变性以及 $`m\times n\times p`$ 周期超胞扩展不变性（已在 `tests/test_extract.py` 及 `verify_math.py` 第 `[17]` 项通过数值验证）。
+**命题 2.1（几何变换与超胞复制）** 若变换保留同一邻接关系，平移与旋转不改变距离和角度，逐原子均值也不随等价超胞复制而改变。邻居上限处的等距取舍及浮点截断边界会影响实际图。`tests/test_extract.py` 和 `verify_math.py` 的 `[17]` 验证若干图样例。基准回归读取作者发布的特征。 [数据与证据](RESEARCH.md)
 
 ---
 
-## 3. 无泄漏评测几何与交叉验证中的 Jensen 不等式
+## 3. 评估划分与交叉验证中的 Jensen 不等式
 
 ### 3.1 六种部署划分协议与仅训练池缩放
 
@@ -86,7 +86,7 @@ d_{ji} = \lVert \mathbf{v}_{j\to i} \rVert_2 \in (10^{-8},\, 6.0\,\text{\AA}].
 5. **时间外推（`temporal`）**：MP18（`2,261` 个合金，$`E_{\mathrm{form}} \in [-1.090, 1.575]`$）作训练–验证池，MP21 新增结构（`5,539` 个，上探至 $`4.416\text{ eV/atom}`$）作测试集。
 6. **组成复杂度外推（`nelements`）**：用一元/二元体系（`3,684` 个）预测三元/四元体系（`4,116` 个）。
 
-特征缩放在训练–验证池内完成，测试集不参与任何统计量计算，也不对越界后的特征做截断：
+以下是历史全池预处理 `--preprocessing pool` 的公式。验证行贡献统计量，测试集独立于拟合。默认 `--preprocessing fold` 用本折训练行计算同一公式。越界后的特征保留原缩放值。
 
 ```math
 \tilde{x}_j = \frac{x_j - \min_{i \in \mathrm{pool}} x_{ij}}{\max_{i \in \mathrm{pool}} x_{ij} - \min_{i \in \mathrm{pool}} x_{ij}},
@@ -239,7 +239,7 @@ s_{\mathrm{SVR}}(\mathbf{x}) = 1 - \max_{i \in \mathrm{train}} K_{\mathrm{RBF}}(
 s_{\mathrm{Ridge}}(\mathbf{x}) = \max_{1 \le j \le d} \lvert \tilde{x}_j\, w_j \rvert.
 ```
 
-79 组实测实验表明：在**性质与时间外推**（如 AoI MP18→MP21）中 $`s_{\mathrm{SVR}}`$ 与绝对预测误差的 Pearson 相关高达 $`r = 0.822`$，可提前标记高风险极端相；而在**跨宿主结构外推**（LIC `group`）中 $`s_{\mathrm{SVR}}`$ 相关性降为 $`0.24`$，但 Ridge 在耦合外推下的诊断分数 $`s_{\mathrm{Ridge}}`$ 与误差相关性高达 $`r = 0.941`$，精准暴露线性模型在陌生宿主上的权重放大失效集群。
+仓库历史结果中，AoI 时间划分的 RBF-SVR 诊断分数与测试绝对误差的 Pearson/Spearman 相关为 `0.822 / 0.566`。LIC 未见宿主场景的 RBF-SVR Pearson 相关约为 `0.24`，LIC 耦合划分的 Ridge 诊断分数达到 `0.936 / 0.303`。实现先计算每折分数，再取均值。分数的适用范围依赖样本分布，若用于筛选，应在独立校准数据上评估阈值和覆盖率。 [归档分析](RESEARCH.md)
 
 ---
 

@@ -1,6 +1,6 @@
 # Mathematical & Physical Foundations (`decoupled-gtl`)
 
-> **Summary**: This monograph derives every mathematical representation, invariance law, kernel asymptotic, exact regularization path, doubly centered Gram solver, cross-validation Jensen inequality, and reliability diagnostic implemented in `dgtl` and its Rust (`dgtl_core`) acceleration engine, grounded in Sugiura & Mizoguchi (*PRX Intelligence* **1**, 023019, 2026) and verified numerically in [`scripts/verify_math.py`](../scripts/verify_math.py).
+> **Summary**: This monograph covers the graph geometry, regression, cross-validation objectives and diagnostics in `dgtl` and its optional Rust extension. Selected identities and archived results are checked by [`scripts/verify_math.py`](../scripts/verify_math.py).
 
 **Navigation**: [README (EN)](../README.md) · [简体中文 README](../README.zh-CN.md) · [简体中文数学专著](MATH_AND_PHYSICS.zh-CN.md) · [Architecture & Audit](ARCHITECTURE.md)
 
@@ -8,9 +8,9 @@
 
 ## Contents
 
-1. [Why End-to-End GNNs Collapse Under Extrapolation vs. Decoupled Transfer Learning](#1-why-end-to-end-gnns-collapse-under-extrapolation-vs-decoupled-transfer-learning)
+1. [End-to-End and Decoupled Extrapolation](#1-end-to-end-and-decoupled-extrapolation)
 2. [Frozen Pretrained Crystal Graph Representations (OC20 S2EF)](#2-frozen-pretrained-crystal-graph-representations-oc20-s2ef)
-3. [Leakage-Free Evaluation Geometry & Jensen's Inequality in CV](#3-leakage-free-evaluation-geometry--jensens-inequality-in-cv)
+3. [Evaluation Partitions & Jensen's Inequality in CV](#3-evaluation-partitions--jensens-inequality-in-cv)
 4. [Exact Ridge Regularization Path via Primal/Dual Eigendecomposition](#4-exact-ridge-regularization-path-via-primaldual-eigendecomposition)
 5. [Kernel SVR & RKHS Extrapolation Asymptotics](#5-kernel-svr--rkhs-extrapolation-asymptotics)
 6. [Similarity-Based Local Ridge & Doubly-Centered Gram Cholesky Theorem](#6-similarity-based-local-ridge--doubly-centered-gram-cholesky-theorem)
@@ -20,7 +20,7 @@
 
 ---
 
-## 1. Why End-to-End GNNs Collapse Under Extrapolation vs. Decoupled Transfer Learning
+## 1. End-to-End and Decoupled Extrapolation
 
 Consider predicting a scalar DFT crystalline property $`y(\mathcal{C}) \in \mathbb{R}`$ (formation energy per atom $`E_{\mathrm{form}}`$ or Fermi energy $`E_{\mathrm{F}}`$) from a periodic crystal structure $`\mathcal{C} = (\mathbf{A}, \mathbf{R}, \mathbf{Z})`$, where $`\mathbf{A} \in \mathbb{R}^{3\times 3}`$ is the Bravais lattice matrix, $`\mathbf{R} \in \mathbb{R}^{N\times 3}`$ are atomic coordinates, and $`\mathbf{Z} \in \mathbb{N}^N`$ are atomic numbers.
 
@@ -32,7 +32,7 @@ In **end-to-end graph neural network (GNN) fine-tuning**, parameters split into 
 \mathcal{L}\big(f_\psi(\phi_\theta(\mathcal{C}_i)),\, y_i\big).
 ```
 
-When $`\theta`$ adapts jointly to $`\mathcal{D}_{\mathrm{pool}}`$, gradient updates contract representation manifolds toward training-distribution variance and reshape hidden weights to match the observed label range $`[y_{\min}, y_{\max}]`$. For an out-of-distribution (OOD) test crystal $`\mathcal{C}^*`$ with $`y(\mathcal{C}^*) > y_{\max}`$ or unseen host coordination, end-to-end CGCNN predictions collapse back toward $`[y_{\min}, y_{\max}]`$ (yielding AoI temporal extrapolation RMSE $`2.778\text{ eV/atom}`$ on MP21).
+The paper reports predictions concentrated near the training interval for the tested end-to-end models. On the AoI temporal split, CGCNN gives $`2.778\text{ eV/atom}`$ RMSE on values outside the MP18 range. The joint objective shows how downstream labels can affect the representations. The prediction behavior depends on the model and data. [Paper Table II](https://doi.org/10.1103/pbrg-x848)
 
 **Decoupled Transfer Learning** breaks this representation–target coupling by freezing pretrained OC20 S2EF encoders $`\phi_1, \phi_2, \phi_3`$ and learning only a low-complexity second-stage map $`g_\beta`$ on the concatenated fixed representation $`\mathbf{x}(\mathcal{C}) = [\phi_1(\mathcal{C});\, \phi_2(\mathcal{C});\, \phi_3(\mathcal{C})] \in \mathbb{R}^{2304}`$:
 
@@ -40,7 +40,7 @@ When $`\theta`$ adapts jointly to $`\mathcal{D}_{\mathrm{pool}}`$, gradient upda
 \hat{y}(\mathcal{C}) = \mu_{\mathrm{pool}} + \sigma_{\mathrm{pool}}\, g_{\hat{\beta}}\!\big(\mathcal{S}_{\mathrm{pool}}(\mathbf{x}(\mathcal{C}))\big),
 ```
 
-where $`\mathcal{S}_{\mathrm{pool}}`$ and $`(\mu_{\mathrm{pool}}, \sigma_{\mathrm{pool}})`$ depend **strictly on non-test data**.
+This expression describes one fitted regressor with the archived full-pool preprocessing. Current runs fit transformations on each fold’s training subset, apply them to that fold’s queries, and combine test predictions in original target units. The pool subscript in this expression is then replaced with the relevant fold-training subset.
 
 ---
 
@@ -69,24 +69,24 @@ Three OC20 S2EF encoders extract complementary atom-pooled invariants prior to t
 | **DimeNet++** | Directional spherical-Bessel angles | Edge $`\mathbf{e}_{ji}`$ + non-backtracking triplets $`\theta_{kji}`$ | Embed + 3 blocks ($`4 \times 192`$) | $`768`$ |
 | **3GNN Concat** | Multi-scale coordination + radial + angular | Concatenated atom-mean pooled vector | Fixed pre-head features | $`2304`$ |
 
-**Proposition 2.1 (Euclidean & Supercell Invariance)**: Because $`d_{ji}`$, $`\theta_{kji}`$, and atom-mean pooling $`\frac{1}{N}\sum_{i=1}^N \mathbf{h}_i`$ depend solely on interatomic distances, angles, and atomic numbers invariant under lattice translations and $`m \times n \times p`$ periodic supercell replication, every extracted embedding $`\phi_m(\mathcal{C})`$ is $`SE(3)`$-invariant and unit-cell-replication invariant (verified in `tests/test_extract.py` and `verify_math.py` check `[17]`).
+**Proposition 2.1 (Rigid Motions and Supercell Replication).** When the transformation preserves the neighbor relationships, translations and rotations preserve distances and triplet angles. Atom-mean pooling also preserves a representation under replication of equivalent local environments. Distance ties at the neighbor cap and floating-point cutoff comparisons can affect graph construction. `tests/test_extract.py` and `verify_math.py` check `[17]` exercise selected graph examples. Benchmark regression uses the released embedding arrays. [Research evidence](RESEARCH.md)
 
 ---
 
-## 3. Leakage-Free Evaluation Geometry & Jensen's Inequality in CV
+## 3. Evaluation Partitions & Jensen's Inequality in CV
 
-### 3.1 Six Deployment Splits and Pool-Only Scaling
+### 3.1 Six Deployment Splits and Preprocessing
 
 `dgtl/splits.py` isolates test deployment regimes **before** any normalization or hyperparameter tuning:
 
 1. **Interpolation (`random`)**: 5-fold random split (seed `3776`), holding out 1/5 as test.
-2. **Structural Extrapolation (`group`)**: `GroupKFold(5)` on `Host_composition` (139 distinct host compositions on LIC, merging stacking polymorphs such as `C8Xabc` and `C8Xabcd` to eliminate structural leakage); validation folds also enforce `GroupKFold(4)`.
+2. **Structural Extrapolation (`group`)**: `GroupKFold(5)` on `Host_composition` (139 distinct host compositions on LIC, merging stacking polymorphs such as `C8Xabc` and `C8Xabcd` to keep each host composition in a single partition); validation folds also enforce `GroupKFold(4)`.
 3. **Property Extrapolation (`target`)**: Strict threshold holdout $`y < y_{\mathrm{lo}}`$ or $`y > y_{\mathrm{hi}}`$.
 4. **Coupled Extrapolation (`target_group`)**: Any host composition containing at least one structure with $`y < y_{\mathrm{lo}}`$ or $`y > y_{\mathrm{hi}}`$ is placed *entirely* in the test set, with grouped 4-fold CV on the remaining hosts.
 5. **Temporal Extrapolation (`temporal`)**: Materials Project MP18 (`2,261` alloys, $`E_{\mathrm{form}} \in [-1.090, 1.575]`$) as non-test pool; MP21 additions (`5,539` alloys, extending up to $`4.416\text{ eV/atom}`$) as test set.
 6. **Compositional Complexity (`nelements`)**: Train on unary/binary (`nelements <= 2`, `3,684` structures), test on ternary/quaternary (`4,116` structures).
 
-Features undergo min–max scaling fit strictly on $`\mathcal{D}_{\mathrm{pool}}`$:
+The formula below uses the non-test pool as in `--preprocessing pool`. Validation rows contribute to these historical statistics. The current default `--preprocessing fold` uses the training subset of each fold instead. Both modes fit preprocessing without the held-out test set.
 
 ```math
 \tilde{x}_j = \frac{x_j - \min_{i \in \mathrm{pool}} x_{ij}}{\max_{i \in \mathrm{pool}} x_{ij} - \min_{i \in \mathrm{pool}} x_{ij}},
@@ -248,7 +248,7 @@ s_{\mathrm{SVR}}(\mathbf{x}) = 1 - \max_{i \in \mathrm{train}} K_{\mathrm{RBF}}(
 s_{\mathrm{Ridge}}(\mathbf{x}) = \max_{1 \le j \le d} \lvert \tilde{x}_j\, w_j \rvert.
 ```
 
-Empirically across the 79 runs: $`s_{\mathrm{SVR}}`$ strongly correlates with absolute error on **property/temporal extrapolation** (AoI Pearson $`r = 0.822`$, `target[<0.5]` $`r = 0.821`$), whereas under **host-structure shifts** (`lic/eform/group`) $`s_{\mathrm{SVR}}`$ drops to $`r = 0.24`$. Conversely, on `lic/eform/target_group/ridge`, $`s_{\mathrm{Ridge}}`$ flags exploding linear weights on unseen hosts with Pearson $`r = 0.941`$ (`mean error > 1.5 eV/atom` when $`s_{\mathrm{Ridge}} > 1.7`$).
+For the fold ensemble, `dgtl` averages these scores across the four fitted models. In the stored AoI temporal RBF-SVR run, the Pearson and Spearman correlations with test absolute error are `0.822` and `0.566`. The LIC unseen-host RBF-SVR Pearson value is `0.24`, while coupled LIC Ridge gives `0.936` Pearson and `0.303` Spearman. A screening threshold requires calibration on a separate set that reflects the deployment shift. [Research evidence](RESEARCH.md)
 
 ---
 
@@ -259,7 +259,7 @@ Empirically across the 79 runs: $`s_{\mathrm{SVR}}`$ strongly correlates with ab
 | Primal/dual Ridge spectral path & shift invariance | `dgtl/regressors.py:RidgeSession` | `ridge_path.rs::ridge_path_cv_rmse` | `[01]`–`[05]`, `[21]` |
 | Mercer PSD, `gamma='scale'`, RBF $`SE(d)`$ & Taylor/far-field asymptotics | `dgtl/regressors.py:SVRSession` | `kernels.rs::fused_rbf_from_gram` | `[06]`–`[08]`, `[20]` |
 | Doubly-centered Gram PSD & dual-to-primal Local Ridge | `dgtl/regressors.py:LocalRidgeSession` | `local_ridge.rs::local_ridge_predict` | `[09]`–`[11]`, `[18]`–`[19]` |
-| CV Jensen gap ($`\mathcal{L}_{\mathrm{fold}} \le \mathcal{L}_{\mathrm{pooled}}`$) & pool-only scaling | `dgtl/pipeline.py:run`, `dgtl/splits.py` | `ridge_path.rs` (`fold_weighted`) | `[12]`–`[14]` |
+| CV Jensen gap ($`\mathcal{L}_{\mathrm{fold}} \le \mathcal{L}_{\mathrm{pooled}}`$) & preprocessing | `dgtl/pipeline.py:run`, `dgtl/splits.py` | `ridge_path.rs` (`fold_weighted`) | `[12]`–`[14]` |
 | OOD slope quantifier & Softplus stability | `dgtl/pipeline.py`, `MLPSoftplusSession` | — | `[15]`–`[16]` |
 | Periodic triplets & $`SO(3)`$ bond-angle invariance | `dgtl/extract/graph.py:triplets` | `triplets.rs::build_triplets` | `[17]`, `[23]` |
 | Sec. IV E diagnostics & 79-run published-vs-reproduced audit | `dgtl/pipeline.py`, `results/summary.json` | `ridge_max_contrib`, `fused_rbf` | `[22]`, `[24]` |

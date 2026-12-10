@@ -11,14 +11,22 @@ paper's mathematical and algorithmic descriptions. No source file is copied from
 official repository (https://github.com/nmdl-mizo/decoupled-gnn-transfer-learning).
 
 Data (downloaded by scripts/fetch_data.sh, not redistributed here)
-  - Layered intercalation compounds: Kawaguchi et al., Sci. Data 11, 1244 (2024), CC BY 4.0.
-  - Alloys of Interest: Li et al., npj Comput. Mater. 9, 55 (2023); Materials Project, CC BY 4.0.
-  - Precomputed GNN embeddings: Sugiura and Mizoguchi (2026), CC BY 4.0.
+  - Layered intercalation compounds: Kawaguchi et al., Sci. Data 11, 1244 (2024),
+    https://doi.org/10.1038/s41597-024-04008-2. Dataset at https://doi.org/10.6084/m9.figshare.26885734.v1.
+  - Alloys of Interest: Li et al., npj Comput. Mater. 9, 55 (2023),
+    https://doi.org/10.1038/s41524-023-01012-9. The benchmark uses Materials Project data
+    and is deposited at https://zenodo.org/records/7659267.
+  - Precomputed GNN embeddings: Sugiura and Mizoguchi (2026), https://doi.org/10.1103/pbrg-x848.
+  The downloaded tables and embeddings are CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+  See the authors' notice for this snapshot:
+  https://github.com/nmdl-mizo/decoupled-gnn-transfer-learning/blob/b5a0ce65774c1a41918ea764f5f01bd8fbde0834/NOTICE
   Files under results/ are derived from these and carry the same attribution.
 
 Third-party material in this repository
   - dgtl/extract/cgcnn_atom_init.json: element descriptors from CGCNN
     (https://github.com/txie-93/cgcnn, MIT License, Copyright (c) 2018 Tian Xie).
+    The full license text is in dgtl/extract/LICENSE.cgcnn.
   - The network layouts in dgtl/extract/models.py follow the Open Catalyst Project
-    S2EF baselines (MIT License, Copyright (c) Facebook, Inc. and its affiliates) so that
-    the released OC20 checkpoints load; SchNet and DimeNet++ are used from PyTorch Geometric.
+    S2EF baselines (MIT License, Copyright (c) Facebook, Inc. and its affiliates).
+    SchNet and DimeNet++ are used from PyTorch Geometric. OC20 model checkpoints
+    are obtained separately from the Open Catalyst Project model zoo.

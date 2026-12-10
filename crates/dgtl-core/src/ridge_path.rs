@@ -26,6 +26,9 @@ pub fn ridge_path_cv_rmse(
     if folds.is_empty() {
         return Err("folds must be non-empty".to_string());
     }
+    if alphas.iter().any(|alpha| !alpha.is_finite() || *alpha < 0.0) {
+        return Err("alphas must be finite and non-negative".to_string());
+    }
     let mut n_total = 0usize;
     for (k, f) in folds.iter().enumerate() {
         if f.q.len() != f.n_val * f.r {
