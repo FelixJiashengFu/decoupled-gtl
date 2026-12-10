@@ -207,7 +207,7 @@ For any $`\alpha_{\mathrm{eff}} = \max(\alpha, 10^{-10}) > 0`$, the regularized 
 \hat{z}_{\mathrm{local}}(\mathbf{x}_q) = \mathbf{k}_c^\top (\mathbf{K}_c + \alpha_{\mathrm{eff}}\mathbf{I}_n)^{-1}(\mathbf{z}_{\mathrm{nb}} - \bar{z}_{\mathrm{nb}}\mathbf{1}) + \bar{z}_{\mathrm{nb}}
 ```
 
-is algebraically identical to fitting an explicit primal `Ridge(alpha)` on $`\mathbf{X}_{\mathrm{nb}} \in \mathbb{R}^{n \times 2304}`$ — reducing per-query cost from $`O(n^2 d)`$ ($`d=2304`$) to $`O(n^3)`$ ($`n \le 200`$) and enabling a **1,034.6× Rust speedup** in `dgtl_core::local_ridge_predict` (verified in `verify_math.py` checks `[09]`–`[11]`, `[18]`–`[19]`).
+is algebraically equivalent to fitting primal `Ridge(alpha_eff)` on $`\mathbf{X}_{\mathrm{nb}}`$. With precomputed Gram and query dot products, each local dense solve takes $`O(n^3)`$ work after extracting the neighborhood. The archived Windows and current Linux timings quantify different outcomes for this kernel and the full CV workload. [Benchmark context](RESEARCH.md)
 
 ---
 

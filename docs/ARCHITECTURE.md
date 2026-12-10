@@ -112,7 +112,7 @@ decoupled-gtl/
 | 对比维度 · Aspect | 论文 / 官方代码 · Paper / Upstream `dtl` | `dgtl` 默认实现 · `dgtl` Default | 相关选项 · Option |
 | :--- | :--- | :--- | :--- |
 | **预处理** | 上游使用完整非测试池统计量 | 每一折独立拟合特征和目标的变换 | `--preprocessing pool` 使用上游同类缩放协议 |
-| **交叉验证汇总指标** | `src/dtl/training.py` 最小化样本加权逐折平均 RMSE $`\frac{1}{N}\sum_k n_k \mathrm{RMSE}_k`$ | 最小化合并池 OOF RMSE $`\sqrt{\frac{1}{N}\sum_k n_k \mathrm{RMSE}_k^2}`$（由 Jensen 不等式，严格 $`\ge`$ 上者） | `--cv-agg fold_weighted` 复现上游公式 |
+| **交叉验证汇总指标** | `src/dtl/training.py` 最小化样本加权逐折平均 RMSE $`\frac{1}{N}\sum_k n_k \mathrm{RMSE}_k`$ | 最小化合并池 OOF RMSE $`\sqrt{\frac{1}{N}\sum_k n_k \mathrm{RMSE}_k^2}`$（由 Jensen 不等式，$`\ge`$ 上者） | `--cv-agg fold_weighted` 复现上游公式 |
 | **LocalRidge 测试推理** | Sec. IV D 明确用**全部非测试池**作为参考集重拟合后预测测试集 | 默认取 4 个 3/4 池验证折模型的预测均值 | `--local-ridge-refit-pool` 使用全池参考行 |
 | **MLP 第二阶段头** | Sec. IV A/C 使用 `(512,128,128)` + **Softplus** + AdamW (`lr=1e-4`, 降 LR/早停) | 原仓库仅含 scikit-learn ReLU `MLPRegressor` (`mlp`) | `mlp_softplus` 使用 Softplus 和 AdamW |
 | **SVR 求解器** | GPU 上的 `cuML` (`cuml.svm.SVR`) | CPU 上的 `libsvm`（通过预计算核避免重复矩阵求算） | 使用不同的求解器和收敛条件可产生数值差异 |
@@ -122,8 +122,8 @@ decoupled-gtl/
 
 ## 6. 逐个组件拆解 · Component-by-Component Deep Dive
 
-- **`crates/dgtl-core` & `crates/dgtl-py`**：纯 Rust + `rayon` + `PyO3 0.30` (`abi3-py310`) + `numpy 0.30`，零 C/Fortran 依赖。仅针对真实 CPU 热点实现 5 类并行算子：
-  1. `local_ridge_predict`：每个查询独立复用线程本地缓存构建双中心化局部 Gram $`\mathbf{K}_c + \alpha_{\mathrm{eff}}\mathbf{I}`$ 并用原地 Cholesky $`\mathbf{L}\mathbf{L}^\top`$ 求解（遇近奇异阵自动回退部分主元高斯消元），单核/多核组合将 1,800 次局部求解从 `13,477 ms` 压至 `13.0 ms`（**1,034.6×**，误差 `5.27e-16`）。
+- **`crates/dgtl-core` & `crates/dgtl-py`**：纯 Rust + `rayon` + `PyO3 0.30` (`abi3-py310`) + `numpy 0.30`，零 C/Fortran 依赖。下列数值来自 Windows 合成负载归档。Linux 复测的隔离内核与全流程用时及环境见 [性能数据](../benchmarks/results-linux-fold.json)。
+  1. `local_ridge_predict`：每个查询独立复用线程本地缓存构建双中心化局部 Gram $`\mathbf{K}_c + \alpha_{\mathrm{eff}}\mathbf{I}`$ 并用原地 Cholesky $`\mathbf{L}\mathbf{L}^\top`$ 求解（遇近奇异阵自动回退部分主元高斯消元），归档的 1,800 查询合成样例从 `13,477 ms` 压至 `13.0 ms`（**1,034.6×**，误差 `5.27e-16`）。
   2. `topk_neighbors_from_gram`：零额外大距离矩阵分配，以 `select_nth_unstable_by` + 确定性 `(dist, idx)` 排序取前 $`k`$ 个近邻（**18.7×**，零索引偏差）。
   3. `fused_rbf_from_gram`：单次并行遍历同时写出 `K_ij` 与行最大值 `max_j K_ij`（**10.5×**，归档样例的最大绝对差 `0.00`）。
   4. `ridge_path_cv_rmse` & `ridge_max_contrib`：201 个 $`\alpha`$ 网格并行清扫（**13.4×**，`8.88e-16`）与诊断最大值扫描（**16.0×**，归档样例的最大绝对差 `0.00`）。

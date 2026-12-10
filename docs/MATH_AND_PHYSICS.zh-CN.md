@@ -1,6 +1,6 @@
 # 数学与物理原理专著（`decoupled-gtl`）
 
-> **摘要**：本专著从第一性原理出发，系统推导 `dgtl` 及其 Rust 加速引擎（`dgtl_core`）中的晶体图几何表示、评估划分与预处理、Jensen 不等式、精确 Ridge 谱正则路径、RBF/线性/多项式核 SVR 的外推渐近性、双中心化局部 Ridge 的 Cholesky 正定性定理、数值稳定 Softplus 神经网络以及 Sec. IV E 可靠性诊断。全文结论对照 Sugiura & Mizoguchi（*PRX Intelligence* **1**, 023019, 2026），，其中若干恒等式与归档结果由 [`scripts/verify_math.py`](../scripts/verify_math.py) 核验。
+> **摘要**：本专著从第一性原理出发，系统推导 `dgtl` 及其 Rust 加速引擎（`dgtl_core`）中的晶体图几何表示、评估划分与预处理、Jensen 不等式、精确 Ridge 谱正则路径、RBF/线性/多项式核 SVR 的外推渐近性、双中心化局部 Ridge 的 Cholesky 正定性定理、数值稳定 Softplus 神经网络以及 Sec. IV E 可靠性诊断。全文结论对照 Sugiura & Mizoguchi（*PRX Intelligence* **1**, 023019, 2026），其中若干恒等式与归档结果由 [`scripts/verify_math.py`](../scripts/verify_math.py) 核验。
 
 **阅读导航**: [English README](../README.md) · [简体中文 README](../README.zh-CN.md) · [English Math Monograph](MATH_AND_PHYSICS.md) · [系统架构与源码审计](ARCHITECTURE.md)
 
@@ -198,7 +198,7 @@ $`\varepsilon`$-不敏感支持向量回归的对偶凸二次规划为：
 \hat{z}_{\mathrm{local}}(\mathbf{x}_q) = \mathbf{k}_c^\top (\mathbf{K}_c + \alpha_{\mathrm{eff}}\mathbf{I}_n)^{-1}(\mathbf{z}_{\mathrm{nb}} - \bar{z}_{\mathrm{nb}}\mathbf{1}) + \bar{z}_{\mathrm{nb}}
 ```
 
-与在 $`2304`$ 维空间直接拟合局部原问题 `Ridge(alpha)` 逐位等价，计算复杂度从每次查询 $`O(n^2 d)`$ 降为 $`O(n^3)`$（$`n \le 200`$），配合 Rust `dgtl_core::local_ridge_predict` 多线程原地 Cholesky 实现 **1,034.6× 实测加速**（`verify_math.py` 第 `[09]`–`[11]`、`[18]`–`[19]` 项）。
+在代数上等价于在邻域特征 $`\mathbf{X}_{\mathrm{nb}}`$ 上拟合原问题 `Ridge(alpha_eff)`。复用预计算的 Gram 矩阵和查询点积后，每次局部稠密求解的复杂度为 $`O(n^3)`$。Windows 归档与 Linux 复测记录了这一内核与完整交叉验证各自的用时。 [性能数据说明](RESEARCH.md)
 
 ---
 
